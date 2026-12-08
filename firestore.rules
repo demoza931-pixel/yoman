@@ -1,0 +1,57 @@
+rules_version = '2';
+
+// Each family sees only its own data.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(fid) {
+      return signedIn() && request.auth.uid in get(/databases/$(database)/documents/families/$(fid)).data.members;
+    }
+
+    // Membership as it will be after this write (works inside a batch that creates the family).
+    function isMemberAfter(fid) {
+      return signedIn() && request.auth.uid in getAfter(/databases/$(database)/documents/families/$(fid)).data.members;
+    }
+
+    // users/{uid}: which family a user belongs to. Only the user themself.
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // invites/{code}: lets the second parent find the family by code.
+    // Anyone signed in may look up a single code; nobody may list codes.
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create: if isMemberAfter(request.resource.data.familyId);
+      allow update, delete: if isMember(resource.data.familyId);
+    }
+
+    match /families/{fid} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+
+      // Creating a family: the creator is its only member.
+      allow create: if signedIn() && request.resource.data.members == [request.auth.uid];
+
+      // Members can update anything.
+      allow update: if signedIn() && request.auth.uid in resource.data.members
+        // and a non-member may only add themself (joining with an invite code).
+        || (
+          signedIn()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberNames'])
+          && request.resource.data.members == resource.data.members.concat([request.auth.uid])
+          && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid])
+        );
+
+      allow delete: if false;
+
+      match /events/{eventId} {
+        allow read: if isMember(fid);
+        allow write: if isMemberAfter(fid);
+      }
+    }
+  }
+}
