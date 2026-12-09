@@ -151,7 +151,7 @@ function goalMissing() {
   return [g.feeds < 8 && `${g.feeds} מתוך 8 הנקות`, g.pee < 4 && `${g.pee} מתוך 4 חיתולים עם פיפי`, g.poop < 3 && `${g.poop} מתוך 3 חיתולים עם קקי`].filter(Boolean);
 }
 const goalJudgeable = () => ageDays() >= 4 && S.events.some(e => e.start < Date.now() - DAY);
-function nextSide() { const b = last('breast'); return b ? (sideOf(b) === 'L' ? 'R' : 'L') : 'L'; }
+function nextSide() { const b = evs('breast').find(e => !e.noSide); return b ? (sideOf(b) === 'L' ? 'R' : 'L') : 'L'; }
 // A short sleep at 2-4 months (woke within 15 min) is "rest", not a nap, and does not reset the wake window (p.8).
 const lastRealSleep = () => evs('sleep').find(e => !e.rest);
 function prediction() {
@@ -353,7 +353,7 @@ function visitData() {
   const m = key => days.reduce((s, c) => s + c[key], 0) / k;
   const ev = S.events.filter(inR), br = ev.filter(e => e.kind === 'breast'), bo = ev.filter(e => e.kind === 'bottle');
   const nights = {}; ev.filter(e => e.kind === 'sleep' && !e.rest && isNightSleep(e.start)).forEach(e => { const d = isoDate(e.start - 6 * HOUR); nights[d] = Math.max(nights[d] || 0, e.end - e.start); });
-  const nv = Object.values(nights), r = br.length ? br.filter(e => e.segments[0].side === 'R').length / br.length : null;
+  const nv = Object.values(nights), brs = br.filter(e => !e.noSide), r = brs.length ? brs.filter(e => e.segments[0].side === 'R').length / brs.length : null;
   const sig = new Set(); for (let i = 1; i <= n; i++) signalsOn(Date.now() - i * DAY).forEach(x => sig.add(SIGNALS.find(s => s[0] === x)?.[1]));
   const att = analyze().items.filter(x => x.tone === 'attention');
   return { n, days: days.length, feeds: m('feeds'), breast: br.length / k, bottle: bo.length / k, ml: m('ml'), brDur: br.length ? br.reduce((s, e) => s + e.end - e.start, 0) / br.length : 0,
@@ -815,6 +815,15 @@ function setS(k, v) {
 function setContact(k, v) { S.contacts[k] = v; Store.updateFamily({ [`shared.contacts.${k}`]: v }); }
 function setBabyField(k, v) { const b = { name: S.baby.name, birthDate: S.baby.birth, dueDate: S.baby.due || '' }; b[k] = v; if (b.name && b.birthDate) Store.setBaby(b); }
 function copyText(t) { navigator.clipboard?.writeText(t).then(() => toast('הועתק', false), () => toast(t, false)); }
+async function importData(input) {
+  const f = input.files && input.files[0]; input.value = ''; if (!f) return;
+  let list;
+  try { const j = JSON.parse(await f.text()); list = Array.isArray(j) ? j : j.events; } catch (_) { list = null; }
+  if (!Array.isArray(list) || !list.length) return toast('הקובץ לא נקרא. בוחרים קובץ ייבוא של היומן.', false);
+  if (!confirm(`בקובץ ${list.length} רישומים. רישום שכבר קיים לא ייכנס פעמיים. להמשיך?`)) return;
+  try { const n = await Store.importEvents(list); toast(n ? `נוספו ${n} רישומים` : 'כל הרישומים כבר היו ביומן', false); }
+  catch (_) { toast('הייבוא נכשל. בודקים חיבור לאינטרנט ומנסים שוב.', false); }
+}
 function exportData() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([Store.exportJson()], { type: 'application/json' }));
@@ -885,6 +894,7 @@ function makeMockStore() {
     subscribe: l => { ls.add(l); return () => ls.delete(l); },
     updateFamily: f => { Object.entries(f).forEach(([k, v]) => setPath(k, v)); emit(); },
     addAnyEvent: e => { const i = nid(); st.events = [{ ...e, id: i, by: st.user.uid, createdAt: Date.now() }, ...st.events]; emit(); return i; },
+    importEvents: async list => { const fresh = list.filter(e => e.id && typeof e.start === 'number' && !st.events.some(x => x.kind === e.kind && Math.abs(x.start - e.start) < 5 * MIN)); st.events = [...fresh.map(e => ({ ...e, by: st.user.uid, createdAt: Date.now() })), ...st.events].sort((a, b) => b.start - a.start); emit(); return fresh.length; },
     updateEvent: (i, f) => { st.events = st.events.map(e => e.id === i ? { ...e, ...f } : e); emit(); },
     deleteEvent: i => { st.events = st.events.filter(e => e.id !== i); emit(); },
     tapSide: (side, now = Date.now()) => {
@@ -942,6 +952,7 @@ function stack(items, labels, kinds, title) {
       <span class="clbl">${it.label}</span></div>`).join('')}</div>`;
 }
 function describe(e) {
+  if (e.kind === 'breast' && e.noSide) return `הנקה · ${Math.round((e.end - e.start) / MIN)} דק׳${e.approxEnd ? ' (משוער)' : ''}`;
   if (e.kind === 'breast') { const t = { R: 0, L: 0 }; e.segments.forEach(s => t[s.side] += s.end - s.start); return 'הנקה · ' + e.segments.map(s => s.side).filter((x, i, a) => a.indexOf(x) === i).map(x => `${SIDE[x]} ${Math.round(t[x] / MIN)}`).join(', ') + ' דק׳'; }
   if (e.kind === 'bottle') return `בקבוק · ${e.ml} מ״ל ${e.milk === 'formula' ? 'תמ״ל' : 'חלב אם'}`;
   if (e.kind === 'sleep') return `${e.rest ? 'מנוחה' : isNightSleep(e.start) ? 'שינת לילה' : 'תנומה'} · ${dur(e.end - e.start)}`;
@@ -1238,7 +1249,7 @@ function analyze() {
       body: 'כדאי להציע האכלה בכל סימן רעב. אם זה נמשך או שיש פחות חיתולים, כדאי לפנות לטיפת חלב.' });
 
   // 7. side balance in the last breastfeeds
-  const lastB = evs('breast').slice(0, 8);
+  const lastB = evs('breast').filter(e => !e.noSide).slice(0, 8);
   if (lastB.length >= 6) {
     const r = lastB.filter(e => e.segments[0].side === 'R').length / lastB.length;
     if (r >= 0.75 || r <= 0.25) { const side = r >= 0.75 ? 'ימין' : 'שמאל';
@@ -1342,7 +1353,9 @@ function profile() {
     <section class="panel" data-enter style="--d:2"><header class="phead"><div><h2>מצב תצוגה</h2><p>אוטומטי: לילה בין 20:00 ל-06:00</p></div></header>
       <div class="seg full">${[['auto', 'אוטומטי'], ['light', 'יום'], ['night', 'לילה']].map(([k, l]) => `<button aria-pressed="${S.theme === k}" onclick="showFullNight=false;setS('theme','${k}')">${l}</button>`).join('')}</div></section>
     <section class="panel" data-enter style="--d:3"><header class="phead"><div><h2>נתונים</h2><p>הרישומים שמורים בענן ובטלפון, וזמינים גם בלי אינטרנט</p></div></header>
-      <button class="btn2 wide" onclick="exportData()">${ic('doc')}הורדת גיבוי של כל הרישומים</button></section></div>`;
+      <button class="btn2 wide" onclick="exportData()">${ic('doc')}הורדת גיבוי של כל הרישומים</button>
+      <label class="btn2 wide" style="margin-top:8px;cursor:pointer">${ic('doc')}ייבוא רישומים מקובץ<input type="file" accept=".json,application/json" hidden onchange="importData(this)"></label>
+      <p class="src">לייבוא רישומים שנשמרו לפני האפליקציה, למשל מאקסל. רישום שכבר קיים לא ייכנס פעמיים.</p></section></div>`;
 }
 
 // ---------- render ----------

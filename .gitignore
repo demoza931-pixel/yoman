@@ -30,3 +30,6 @@ prototype/
 docs/
 firebase-debug.log
 .claude/
+
+*.xlsx
+*.csv

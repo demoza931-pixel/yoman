@@ -252,6 +252,27 @@ export function addAnyEvent(e: Record<string, unknown>): string {
   return ref.id
 }
 
+/**
+ * Import events from a file (e.g. a log kept in Excel before the app).
+ * Each event keeps its own id, so importing the same file twice changes nothing.
+ * Skips an event when one of the same kind already exists within 5 minutes.
+ * Returns how many were added.
+ */
+export async function importEvents(list: Record<string, unknown>[]): Promise<number> {
+  const near = (e: Record<string, unknown>) =>
+    state.events.some(x => x.kind === e.kind && Math.abs(eventTime(x) - Number(e.start)) < 5 * 60_000)
+  const fresh = list.filter(e => typeof e.id === 'string' && typeof e.start === 'number' && !near(e))
+  for (let i = 0; i < fresh.length; i += 400) {
+    const batch = writeBatch(db)
+    for (const e of fresh.slice(i, i + 400)) {
+      const full = { ...e, createdAt: Date.now() } as unknown as LogEvent
+      batch.set(doc(familyRef(), 'events', String(e.id)), eventDoc(full))
+    }
+    await batch.commit()
+  }
+  return fresh.length
+}
+
 export function updateEvent(id: string, fields: Record<string, unknown>) {
   updateDoc(doc(familyRef(), 'events', id), fields).catch(report)
 }
