@@ -1122,7 +1122,7 @@ function metric({ title, icon, k, value, fmt = v => v, delta, detail, d = 0 }) {
 function stack(items, labels, kinds, title) {
   const max = Math.max(1, ...items.map(i => i.a + i.b)) * 1.12;
   return `<div class="legend">${labels.map((l, n) => `<span data-k="${kinds[n]}"><i></i>${l}</span>`).join('')}</div>
-    <div class="stack" style="--n:${items.length}" role="img" aria-label="${title}">${items.map(it => `<div class="col" title="${it.label}: ${it.a} ${labels[0]}, ${it.b} ${labels[1]}">
+    <div class="stack" style="--n:${items.length}" role="img" aria-label="${title}">${items.map(it => `<div class="col" title="${it.label}: ${it.a} ${labels[0]}${labels[1] ? `, ${it.b} ${labels[1]}` : ''}">
       <span class="cval">${it.a + it.b || ''}</span>
       <div class="ctrack"><div class="cbar" style="height:${(it.a + it.b) / max * 100}%"><i data-k="${kinds[1]}" style="flex-grow:${it.b}"></i><i data-k="${kinds[0]}" style="flex-grow:${it.a}"></i></div></div>
       <span class="clbl">${it.label}</span></div>`).join('')}</div>`;
@@ -1331,8 +1331,8 @@ function trends() {
     if (d === 0) { if (p) marks += `<i class="pred" style="right:${(p[0] - a) / DAY * 100}%;width:${(p[1] - p[0]) / DAY * 100}%"></i>`; marks += `<span class="now" style="right:${(now - a) / DAY * 100}%"></span>`; }
     rows += `<div class="mrow"><span class="lbl" style="${d === 0 ? 'font-weight:700' : 'color:var(--muted)'}">${d === 0 ? 'היום' : dm(a)}</span><div class="bar">${marks}</div></div>`;
   }
-  const feedDays = days.slice().reverse().map(o => { const l = dayEvents(o); return { label: o === 0 ? 'היום' : dm(t0 + o * DAY), a: l.filter(e => e.kind === 'breast').length, b: l.filter(e => e.kind === 'bottle').length }; });
-  const foods = {}; evs('solid').forEach(e => { foods[e.food] = foods[e.food] || e.reaction === 'allergy'; });
+  const feedDays = days.slice().reverse().map(o => { const l = dayEvents(o); return { label: o === 0 ? 'היום' : dm(t0 + o * DAY), a: l.filter(e => e.kind === 'breast').length, b: 0 }; });
+  const diaperDays = days.slice().reverse().map(o => { const l = dayEvents(o).filter(e => e.kind === 'diaper'); return { label: o === 0 ? 'היום' : dm(t0 + o * DAY), a: l.filter(e => e.type === 'wet').length, b: l.filter(e => e.type !== 'wet').length }; });
   return `<header class="vhead"><div><h1>מגמות</h1><p>ממוצע יומי, בלי היום שעוד לא נגמר</p></div>
     <div class="seg" role="group" aria-label="תקופה">${[7, 14].map(n => `<button aria-pressed="${period === n}" onclick="period=${n};render(true)">${n} ימים</button>`).join('')}</div></header>
     <div class="grid"><div class="summary" data-enter style="grid-template-columns:repeat(3,minmax(0,1fr))">
@@ -1343,9 +1343,8 @@ function trends() {
       <div class="axis"><span>06</span><span>12</span><span>18</span><span>24</span><span>06</span></div>${rows}
       <div class="mlegend"><span><i></i>לילה</span><span><i style="opacity:.5"></i>תנומה</span><span><i style="background:none;border:2px dashed var(--sleep)"></i>צפויה</span><span><i style="width:6px;height:6px;background:var(--feed)"></i>האכלה</span></div></section>
     ${weightPanel()}
-    <section class="panel" data-enter style="--d:6"><header class="phead"><div><h2>האכלות ליום</h2><p>הנקה ובקבוק</p></div></header>${stack(feedDays, ['הנקה', 'בקבוק'], ['feed', 'bottle'], 'האכלות ליום')}</section>
-    <section class="panel" data-enter style="--d:7"><header class="phead"><div><h2>מאכלים שטעמה</h2><p>מסומן באדום: הייתה תגובה</p></div></header>
-      <div class="foods">${Object.keys(foods).length ? Object.entries(foods).map(([f, bad]) => `<span class="badge" data-k="${bad ? 'bottle' : 'solid'}"><i></i><span>${f}${bad ? ' · תגובה' : ''}</span></span>`).join('') : '<p class="empty">עוד אין</p>'}</div></section></div>`;
+    <section class="panel" data-enter style="--d:6"><header class="phead"><div><h2>האכלות ליום</h2><p>הנקה</p></div></header>${stack(feedDays, ['הנקה'], ['feed'], 'האכלות ליום')}</section>
+    <section class="panel" data-enter style="--d:7"><header class="phead"><div><h2>חיתולים ליום</h2><p>רטוב בלבד, ועם יציאה</p></div></header>${stack(diaperDays, ['רטוב', 'עם יציאה'], ['diaper', 'solid'], 'חיתולים ליום')}</section></div>`;
 }
 // ---------- insights: tips library + data agent (PRD 1.2, D-20/D-21) ----------
 // Tips are short paraphrases of the family's professional material, never verbatim copies.
