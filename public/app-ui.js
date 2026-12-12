@@ -32,7 +32,7 @@ const ic = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}
 const KEY = 'babylog-prototype-v1';
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 let S;
-let tab = 'home', dayOffset = 0, period = 7, showFullNight = false, kindFilter = 'all';
+let tab = 'home', dayOffset = 0, period = 7, showFullNight = false, kindFilter = 'all', histDays = 14;
 let lastAddedId = null, toastTimer = null;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const pad = n => String(n).padStart(2, '0');
@@ -953,7 +953,9 @@ function stack(items, labels, kinds, title) {
 }
 function describe(e) {
   if (e.kind === 'breast' && e.noSide) return `הנקה · ${Math.round((e.end - e.start) / MIN)} דק׳${e.approxEnd ? ' (משוער)' : ''}`;
-  if (e.kind === 'breast') { const t = { R: 0, L: 0 }; e.segments.forEach(s => t[s.side] += s.end - s.start); return 'הנקה · ' + e.segments.map(s => s.side).filter((x, i, a) => a.indexOf(x) === i).map(x => `${SIDE[x]} ${Math.round(t[x] / MIN)}`).join(', ') + ' דק׳'; }
+  if (e.kind === 'breast') { const t = { R: 0, L: 0 }; e.segments.forEach(s => t[s.side] += s.end - s.start);
+    const sides = e.segments.map(s => s.side).filter((x, i, a) => a.indexOf(x) === i);
+    return 'הנקה · ' + (sides.length === 1 ? `${SIDE[sides[0]]} · ${Math.round(t[sides[0]] / MIN)} דק׳` : sides.map(x => `${SIDE[x]} ${Math.round(t[x] / MIN)} דק׳`).join(' · ')); }
   if (e.kind === 'bottle') return `בקבוק · ${e.ml} מ״ל ${e.milk === 'formula' ? 'תמ״ל' : 'חלב אם'}`;
   if (e.kind === 'sleep') return `${e.rest ? 'מנוחה' : isNightSleep(e.start) ? 'שינת לילה' : 'תנומה'} · ${dur(e.end - e.start)}`;
   if (e.kind === 'diaper') return `חיתול · ${DIAPER[e.type]}`;
@@ -1063,26 +1065,48 @@ function napPanel() {
 function today() {
   const a = startOfDay(Date.now()) + dayOffset * DAY, c = counts(dayOffset), y = counts(dayOffset - 1);
   let list = dayEvents(dayOffset); if (kindFilter !== 'all') list = list.filter(e => e.kind === kindFilter);
-  const blocks = Array.from({ length: 8 }, (_, i) => {
-    const s = a + i * 3 * HOUR, e = s + 3 * HOUR, inb = S.events.filter(x => x.start >= s && x.start < e);
-    return { label: pad(i * 3), a: inb.filter(x => x.kind === 'breast').length, b: inb.filter(x => x.kind === 'bottle').length };
-  });
   const title = dayOffset === 0 ? 'היום' : dayOffset === -1 ? 'אתמול' : `יום ${DAYS[new Date(a).getDay()]}`;
   return `<header class="vhead"><div><h1>${title}</h1><p>${dm(a)} · ${list.length} רישומים</p></div>
     <div class="seg" role="group" aria-label="בחירת יום"><button aria-pressed="false" aria-label="יום קודם" onclick="dayOffset--;render(true)">${ic('prev')}</button><button aria-pressed="${dayOffset === 0}" onclick="dayOffset=0;render(true)">היום</button><button aria-pressed="false" aria-label="יום הבא" ${dayOffset === 0 ? 'disabled style="opacity:.35"' : ''} onclick="dayOffset++;render(true)">${ic('next')}</button></div></header>
     <div class="grid">
     ${dayOffset === 0 ? goalPanel(0) + napPanel() + patternPanel() : ''}
-    <div class="summary" data-enter>
+    <div class="summary" data-enter style="grid-template-columns:repeat(3,minmax(0,1fr))">
       ${metric({ title: 'האכלות', icon: 'feed', k: 'feed', value: c.feeds, delta: c.feeds - y.feeds, detail: 'לעומת יום קודם', d: 1 })}
       ${metric({ title: 'שינה', icon: 'sleep', k: 'sleep', value: c.sleep, fmt: hmDur, delta: c.sleep - y.sleep, detail: 'שעות', d: 2 })}
-      ${metric({ title: 'חיתולים', icon: 'diaper', k: 'diaper', value: c.diapers, delta: c.diapers - y.diapers, detail: 'לעומת יום קודם', d: 3 })}
-      ${metric({ title: 'בקבוק', icon: 'bottle', k: 'bottle', value: c.ml, detail: 'מ״ל', d: 4 })}</div>
+      ${metric({ title: 'חיתולים', icon: 'diaper', k: 'diaper', value: c.diapers, delta: c.diapers - y.diapers, detail: 'לעומת יום קודם', d: 3 })}</div>
     ${ageMonths() < 6 ? `<section class="panel tint" data-k="solid" data-enter style="--d:5"><div class="row"><span class="licon">${ic('tummy')}</span><div><strong>זמן בטן: ${tummyToday(dayOffset) === 1 ? 'פעם אחת' : tummyToday(dayOffset) + ' פעמים'}</strong><small>הרבה פעמים קצרות עדיף על פעם אחת ארוכה</small></div>${dayOffset === 0 ? `<button class="ibtn" aria-label="רישום זמן בטן" onclick="tummyLog()">${ic('plus')}</button>` : ''}</div></section>` : ''}
-    <section class="panel" data-enter style="--d:5"><header class="phead"><div><h2>האכלות לפי שעה</h2><p>בלוקים של 3 שעות</p></div></header>${stack(blocks, ['הנקה', 'בקבוק'], ['feed', 'bottle'], 'האכלות לפי שעה')}</section>
     <section class="panel" data-enter style="--d:6"><header class="phead"><div><h2>ציר זמן</h2><p>לחיצה על רישום לפרטים ולמחיקה</p></div>
-      <div class="tools"><label class="filter">${ic('filter')}<select aria-label="סינון לפי סוג" onchange="kindFilter=this.value;render()">${[['all', 'הכול'], ['breast', 'הנקה'], ['bottle', 'בקבוק'], ['sleep', 'שינה'], ['diaper', 'חיתול'], ['solid', 'אוכל'], ['tummy', 'זמן בטן'], ['pump', 'שאיבה']].map(([k, l]) => `<option value="${k}" ${kindFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <button class="btn2" onclick="go('visit')">${ic('doc')}לביקור</button></div></header>
-      ${list.map(e => `<button class="ev" onclick="openSheet('event','${e.id}')"><span class="t">${hm(e.start)}</span><span class="badge" data-k="${KIND[e.kind]}"><i></i><span>${describe(e)}</span></span><span class="who">${e.by}׳</span></button>`).join('') || '<p class="empty">אין רישומים ביום הזה</p>'}
+      <div class="tools">${kindSelect()}<button class="btn2" onclick="go('visit')">${ic('doc')}לביקור</button></div></header>
+      ${dayGroup(dayOffset) + dayGroup(dayOffset - 1)}
+      <details class="why week"><summary>השבוע האחרון</summary>${[2, 3, 4, 5, 6].map(i => dayGroup(dayOffset - i, true)).join('')}</details>
+      <button class="btn2 wide" style="margin-top:10px" onclick="histDays=14;go('history')">${ic('list')}היסטוריה מלאה</button>
+    </section></div>`;
+}
+// ---------- timeline rows ----------
+const KIND_FILTERS = [['all', 'הכול'], ['breast', 'הנקה'], ['bottle', 'בקבוק'], ['sleep', 'שינה'], ['diaper', 'חיתול'], ['solid', 'אוכל'], ['tummy', 'זמן בטן'], ['pump', 'שאיבה']];
+function kindSelect() {
+  return `<label class="filter">${ic('filter')}<select aria-label="סינון לפי סוג" onchange="kindFilter=this.value;render()">${KIND_FILTERS.map(([k, l]) => `<option value="${k}" ${kindFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
+}
+function evRow(e) {
+  const t = e.end && e.end - e.start >= MIN ? `${hm(e.start)}–${hm(e.end)}` : hm(e.start);
+  return `<button class="ev" onclick="openSheet('event','${e.id}')"><span class="t">${t}</span><span class="badge" data-k="${KIND[e.kind]}"><i></i><span>${describe(e)}</span></span><span class="who">${e.by}׳</span></button>`;
+}
+function dayLabel(off) {
+  const a = startOfDay(Date.now()) + off * DAY;
+  return off === 0 ? `היום · ${dm(a)}` : off === -1 ? `אתמול · ${dm(a)}` : `יום ${DAYS[new Date(a).getDay()]} · ${dm(a)}`;
+}
+function dayGroup(off, hideEmpty = false) {
+  let l = dayEvents(off); if (kindFilter !== 'all') l = l.filter(e => e.kind === kindFilter);
+  if (!l.length && hideEmpty) return '';
+  return `<h3 class="dayh"><span>${dayLabel(off)}</span><span>${l.length === 1 ? 'רישום אחד' : l.length + ' רישומים'}</span></h3>` + (l.map(evRow).join('') || '<p class="empty">אין רישומים ביום הזה</p>');
+}
+function historyView() {
+  const first = S.events.reduce((m, e) => Math.min(m, e.start), Date.now());
+  const total = Math.floor((startOfDay(Date.now()) - startOfDay(first)) / DAY) + 1, n = Math.min(histDays, total);
+  return `<header class="vhead"><div><h1>היסטוריה</h1><p>כל הרישומים, מהחדש לישן · ${total} ימים</p></div><button class="btn2" onclick="go('today')">${ic('next')}חזרה</button></header>
+    <div class="grid"><section class="panel" data-enter><header class="phead"><div><h2>לפי ימים</h2><p>לחיצה על רישום לפרטים ולמחיקה</p></div><div class="tools">${kindSelect()}</div></header>
+      ${Array.from({ length: n }, (_, i) => dayGroup(-i, true)).join('') || '<p class="empty">אין רישומים</p>'}
+      ${total > n ? `<button class="btn2 wide" style="margin-top:10px" onclick="histDays+=14;render()">עוד שבועיים אחורה</button>` : ''}
     </section></div>`;
 }
 function trends() {
@@ -1369,7 +1393,7 @@ function render(anim = false) {
   document.querySelector('meta[name=theme-color]').content = night ? '#33251b' : '#e6d4c8';
   renderTop(); renderDock();
   const st = document.getElementById('stage');
-  st.innerHTML = tab === 'home' ? ((night && !showFullNight) ? nightHome() : home()) : tab === 'today' ? today() : tab === 'trends' ? trends() : tab === 'insights' ? insights() : tab === 'visit' ? visit() : profile();
+  st.innerHTML = tab === 'home' ? ((night && !showFullNight) ? nightHome() : home()) : tab === 'today' ? today() : tab === 'trends' ? trends() : tab === 'insights' ? insights() : tab === 'visit' ? visit() : tab === 'history' ? historyView() : profile();
   st.classList.toggle('anim', anim);
   if (anim) countUp(st);
   tick();
