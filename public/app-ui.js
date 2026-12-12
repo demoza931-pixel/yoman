@@ -14,6 +14,8 @@ const P = {
   plus: '<path d="M5 12h14M12 5v14"/>',
   home: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
   list: '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  scale: '<path d="M5 21h14a2 2 0 0 0 2-2l-2-9H5l-2 9a2 2 0 0 0 2 2z"/><path d="M12 14l2-2"/><circle cx="12" cy="14" r="1"/>',
   chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>',
   user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
   check: '<path d="M20 6 9 17l-5-5"/>', circle: '<circle cx="12" cy="12" r="9"/>',
@@ -178,11 +180,43 @@ function wakeIfAsleep(at) {
   const a = S.active.sleep; if (!a || !(at > a.start)) return;
   const r = closeSleep(Math.min(at, Date.now())); if (r) wokeMsg = `טיימר השינה נעצר ב-${hm(Math.min(at, Date.now()))} · ישנה ${dur(r.ms)}`;
 }
-function add(e) { delete e.by; if (WAKE_KINDS.includes(e.kind)) wakeIfAsleep(e.start); lastAddedId = Store.addAnyEvent(e); buzz(); }
+function add(e) {
+  delete e.by; if (WAKE_KINDS.includes(e.kind)) wakeIfAsleep(e.start);
+  const twin = e.kind !== 'sleep' && S.events.find(x => isDup(x, e));
+  if (twin) dupMsg = `שימו לב: כבר נרשם ${KIND_NAME[e.kind] || 'רישום כזה'} ב-${hm(twin.start)} (הורה ${twin.by}׳). אם זה כפול, לוחצים ביטול`;
+  lastAddedId = Store.addAnyEvent(e); buzz();
+}
+// ---------- duplicate logs: same kind at the same time, often both parents logging ----------
+let dupMsg = '';
+const KIND_NAME = { breast: 'הנקה', bottle: 'בקבוק', diaper: 'חיתול', tummy: 'זמן בטן', pump: 'שאיבה', solid: 'אוכל', sleep: 'שינה' };
+function isDup(a, b) {
+  if (a === b || a.kind !== b.kind || (a.id && a.id === b.id)) return false;
+  if (a.kind === 'diaper' && a.type !== b.type) return false;
+  if (Math.abs(a.start - b.start) < 5 * MIN) return true;
+  // two sleeps or two feeds that overlap in time are the same thing logged twice
+  return (a.kind === 'sleep' || a.kind === 'breast') && a.end && b.end && a.start < b.end && b.start < a.end;
+}
+const dupKey = (a, b) => 'dup:' + [a.id, b.id].sort().join(':');
+function dupPairs(days = 14) {
+  const from = Date.now() - days * DAY, list = S.events.filter(e => e.start > from).sort((a, b) => a.start - b.start), used = new Set(), out = [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i]; if (used.has(a.id)) continue;
+    for (let j = i + 1; j < list.length && list[j].start - a.start < 16 * HOUR; j++) {
+      const b = list[j]; if (used.has(b.id) || !isDup(a, b) || dismissed(dupKey(a, b))) continue;
+      // keep the one logged first, offer to delete the later one
+      const [keep, drop] = (a.createdAt || 0) <= (b.createdAt || 0) ? [a, b] : [b, a];
+      out.push([keep, drop]); used.add(a.id); used.add(b.id); break;
+    }
+  }
+  return out;
+}
+function dupDeleteAll(btn) {
+  sure(btn, () => { const dp = dupPairs(30); dp.forEach(([, d]) => Store.deleteEvent(d.id)); closeSheet(); toast(`נמחקו ${dp.length} רישומים כפולים`, false); });
+}
 function buzz() { try { navigator.vibrate?.(15); } catch {} }
 function toast(msg, undo = true) {
-  const woke = wokeMsg; wokeMsg = '';
-  msg = [msg, woke].filter(Boolean).join('. ');
+  const extra = [wokeMsg, dupMsg].filter(Boolean), woke = extra.length > 0; wokeMsg = ''; dupMsg = '';
+  msg = [msg, ...extra].filter(Boolean).join('. ');
   document.getElementById('toastMsg').textContent = msg;
   document.getElementById('toastUndo').style.display = undo ? '' : 'none';
   const t = document.getElementById('toast'); t.classList.add('show');
@@ -208,6 +242,12 @@ function breastFinish(at) {
   closeSheet(); toast(`נשמרה הנקה · ${dur(total)}`);
 }
 function sleepStart(minsAgo = 0) { Store.updateFamily({ activeSleep: { start: Date.now() - minsAgo * MIN, by: myUid } }); buzz(); closeSheet(); toast('לילה טוב · טיימר שינה רץ', false); }
+// She fell asleep at the breast: save the feed now and start the sleep timer.
+function sleepFromFeed(minsAgo = 0) {
+  if (!S.active.breast) return sleepStart(minsAgo);
+  const at = Date.now() - minsAgo * MIN; breastFinish(at); sleepStart(minsAgo);
+  toast(`ההנקה נשמרה · טיימר שינה רץ מ-${hm(at)}`, false);
+}
 function closeSleep(end) {
   const a = S.active.sleep; if (!a) return null; Store.updateFamily({ activeSleep: null });
   const ms = end - a.start, mo = ageMonths(), rest = mo >= 2 && mo < 4 && ms < 15 * MIN;
@@ -271,6 +311,94 @@ const TUMMY_BY_MONTH = [
 const tummyText = () => TUMMY_BY_MONTH[Math.min(3, Math.floor(ageMonths()))];
 const TUMMY_SAFE = 'רק כשהיא ערה ומישהו לידה. לישון תמיד על הגב.';
 const tummyToday = (off = 0) => dayEvents(off).filter(e => e.kind === 'tummy').length;
+// ---------- weight (PRD: nursing summary p.12) ----------
+const fmtG = g => `${Math.round(g).toLocaleString('he-IL')} גרם`;
+const birthT = () => new Date(S.baby.birth).getTime();
+function weightStats() {
+  const w = S.weights; if (!w.length) return null;
+  const lw = w[w.length - 1], b = w[0].at <= birthT() + 2 * DAY ? w[0] : null, prev = w.length > 1 ? w[w.length - 2] : null;
+  const day = ageDays(lw.at), loss = b && lw !== b ? (b.g - lw.g) / b.g * 100 : null;
+  const span = prev ? (lw.at - prev.at) / DAY : 0, perDay = prev && span >= 1 ? (lw.g - prev.g) / span : null;
+  let tone = 'normal', note = '';
+  if (b && day <= 14 && loss > 10) { tone = 'attention'; note = `ירידה של ${Math.round(loss)}% ממשקל הלידה, יותר מ-10%. כדאי לפנות לטיפת חלב או ליועצת הנקה.`; }
+  else if (b && day > 14 && lw.g < b.g) { tone = 'attention'; note = 'עדיין מתחת למשקל הלידה אחרי יום 14. כדאי לפנות לטיפת חלב.'; }
+  else if (day > 14 && perDay != null && span >= 3 && perDay < 20) { tone = 'attention'; note = `עלייה של ${Math.round(perDay)} גרם ביום מהשקילה הקודמת. מגיל שבועיים מצפים לפחות ל-20 גרם ביום.`; }
+  else if (b && day <= 14) note = loss > 0 ? `ירידה של ${Math.round(loss * 10) / 10}% ממשקל הלידה. עד 10% תקין, והחזרה למשקל הלידה עד יום 14.` : 'מעל משקל הלידה.';
+  else if (perDay != null) note = `${perDay >= 0 ? 'עלייה' : 'ירידה'} של ${Math.abs(Math.round(perDay))} גרם ביום מהשקילה הקודמת.${day > 14 ? ' מגיל שבועיים מצפים לפחות ל-20 גרם ביום.' : ''}`;
+  return { lw, b, prev, loss, perDay, tone, note };
+}
+function weightChart() {
+  const w = S.weights; if (w.length < 2) return '';
+  const W = 300, H = 110, x0 = w[0].at, x1 = Math.max(w[w.length - 1].at, x0 + 7 * DAY);
+  const gs = w.map(p => p.g), lo = Math.min(...gs) - 80, hi = Math.max(...gs) + 80;
+  const X = t => W - 12 - (t - x0) / (x1 - x0) * (W - 24), Y = g => H - 14 - (g - lo) / (hi - lo) * (H - 28);
+  const pts = w.map(p => `${X(p.at).toFixed(1)},${Y(p.g).toFixed(1)}`).join(' ');
+  const b = weightStats().b, base = b ? `<line x1="12" x2="${W - 12}" y1="${Y(b.g)}" y2="${Y(b.g)}" stroke="var(--line)" stroke-dasharray="4 4"/>` : '';
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:6px" role="img" aria-label="גרף משקל">${base}
+    <polyline points="${pts}" fill="none" stroke="var(--feed)" stroke-width="2.5" stroke-linejoin="round"/>
+    ${w.map(p => `<circle cx="${X(p.at)}" cy="${Y(p.g)}" r="3.5" fill="var(--feed)"/>`).join('')}
+    <text x="${X(w[0].at)}" y="${H - 1}" font-size="10" fill="var(--muted)" text-anchor="end" direction="ltr">${dm(w[0].at)}</text>
+    <text x="${X(w[w.length - 1].at)}" y="${H - 1}" font-size="10" fill="var(--muted)" text-anchor="start" direction="ltr">${dm(w[w.length - 1].at)}</text></svg>`;
+}
+function weightPanel() {
+  const st = weightStats();
+  return `<section class="panel${st && st.tone === 'attention' ? ' tint' : ''}" data-k="feed" data-enter style="--d:6"><header class="phead"><div><h2>משקל</h2><p>${st ? `אחרונה: ${fmtG(st.lw.g)} · ${dm(st.lw.at)}` : 'עוד אין שקילות'}</p></div><span class="micon">${ic('scale')}</span></header>
+    ${st && st.note ? `<p class="hint" style="margin-top:0">${st.note}</p>` : ''}${weightChart()}
+    <button class="btn2 wide" style="margin-top:8px" onclick="openSheet('weight')">${ic('plus')}הוספת שקילה</button>
+    <p class="src">מתוך: ${SRC.nurse}, עמ׳ 12</p></section>`;
+}
+function weightSave() {
+  const g = Math.round(+draft.g), d = draft.wd;
+  if (!(g >= 1000 && g <= 25000)) return toast('כותבים משקל בגרם, למשל 3250', false);
+  const at = new Date(d + 'T12:00').getTime(); if (!d || isNaN(at) || at > Date.now() + DAY) return toast('בודקים את התאריך', false);
+  Store.updateFamily({ [`shared.weights.${uid()}`]: { at, g, by: myUid } }); closeSheet(); toast(`נשמרה שקילה · ${fmtG(g)}`, false);
+}
+function weightDel(btn, id) { sure(btn, () => { Store.updateFamily({ [`shared.weights.${id}`]: null }); toast('השקילה נמחקה', false); }); }
+
+// ---------- Face ID / fingerprint lock (this phone only, WebAuthn) ----------
+// A local gate: the data itself is protected by the Google account and the Firestore rules.
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+let unlocked = false, hiddenAt = 0;
+async function lockEnable() {
+  if (!window.PublicKeyCredential || !navigator.credentials) return toast('הדפדפן הזה לא תומך בנעילה בזיהוי פנים', false);
+  try {
+    if (PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable && !(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return toast('לא נמצא בטלפון זיהוי פנים או טביעת אצבע פעילים', false);
+    const c = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'יומן תינוק' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'yoman-lock', displayName: 'נעילת יומן תינוק' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }, timeout: 60000, attestation: 'none' } });
+    localPrefs.lock = { id: b64(c.rawId), at: Date.now() }; save(); unlocked = true; render(); toast('הנעילה הופעלה בטלפון הזה', false);
+  } catch (_) { toast('ההפעלה בוטלה או לא הצליחה', false); }
+}
+function lockDisable(btn) { sure(btn, () => { delete localPrefs.lock; save(); render(); toast('הנעילה כובתה', false); }); }
+async function unlock(silent) {
+  if (!localPrefs.lock) return showLock(false);
+  try {
+    await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: unb64(localPrefs.lock.id) }], userVerification: 'required', timeout: 60000 } });
+    unlocked = true; showLock(false);
+  } catch (_) { if (!silent) { const m = document.getElementById('lockMsg'); if (m) m.textContent = 'הזיהוי לא הצליח. נסו שוב.'; } }
+}
+function lockReset() { delete localPrefs.lock; save(); unlocked = false; showLock(false); Store.signOut(); }
+function showLock(on) {
+  let el = document.getElementById('lock');
+  if (!on) { if (el) el.remove(); return; }
+  if (el) return;
+  el = document.createElement('div'); el.id = 'lock';
+  el.setAttribute('style', 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:var(--surface);color:var(--ink);padding:24px;text-align:center');
+  el.innerHTML = `<div style="max-width:320px"><div style="font-size:0;margin-bottom:10px"><span class="licon" style="display:inline-grid;width:64px;height:64px">${ic('lock')}</span></div>
+    <h2 style="margin:0 0 6px">היומן נעול</h2><p class="hint" style="margin:0 0 16px">פותחים עם זיהוי פנים או טביעת אצבע.</p>
+    <button class="btn wide" onclick="unlock(false)">פתיחה</button><p id="lockMsg" class="hint" style="color:var(--coral);min-height:1.4em"></p>
+    <button class="ghost" onclick="lockReset()">לא מצליחים? התחברות מחדש עם Google</button></div>`;
+  document.body.appendChild(el);
+  unlock(true);
+}
+function lockCheck() { if (localPrefs.lock && !unlocked && S) showLock(true); }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (localPrefs.lock && hiddenAt && Date.now() - hiddenAt > 60e3) { unlocked = false; lockCheck(); }
+});
+
 function tummyLog() {
   add({ kind: 'tummy', start: Date.now() }); closeSheet();
   toast(`נרשם זמן בטן · ${tummyToday() + 1} היום`);
@@ -334,6 +462,10 @@ function guardCards(timersOnly = false) {
         text: 'נשכח לסיים? אפשר לסיים בשעה שבה כנראה הסתיימה.', act: [`לסיים ב-${hm(t)}`, `breastFinish(${t})`],
         why: why([whyData(`התחילה ב-${hm(b.segments[0].start)}, הצד האחרון: ${SIDE[cur.side]}.`), whyText(paused ? 'השעה המוצעת היא תחילת ההשהיה.' : 'השעה המוצעת היא 20 דקות אחרי תחילת הצד האחרון.')]) }); }
   }
+  if (!timersOnly) { const dp = dupPairs();
+    if (dp.length) out.push({ key: 'g:dup' + dp.map(([, d]) => d.id).join(''), snooze: 6 * HOUR, k: 'feed', icon: 'list', title: dp.length === 1 ? 'נראה שיש רישום כפול' : `נראה שיש ${dp.length} רישומים כפולים`,
+      text: 'שני רישומים מאותו סוג באותה שעה. בודקים ומוחקים את הכפול.', act: ['לבדיקה', "openSheet('dups')"],
+      why: why([whyText('קורה כששני ההורים רושמים את אותו הדבר. רישום כפול מנפח את הספירה ביעד 3-4-8, במגמות ובתובנות.')]) }); }
   if (!timersOnly && day && !s && !b) {
     const d = last('diaper'), f = lastFeed();
     if (d && now - d.start > 6 * HOUR && S.events.some(e => (e.kind === 'breast' || e.kind === 'bottle') && e.start > d.start)) out.push({ key: 'g:diaper' + d.start, snooze: 2 * HOUR, k: 'diaper', icon: 'diaper', title: `לא נרשם חיתול מאז ${hm(d.start)}`,
@@ -345,6 +477,29 @@ function guardCards(timersOnly = false) {
       why: why([whyText('בשבועות הראשונים 8 עד 12 האכלות ביממה הן טווח רגיל, ומאכילים לפי סימני רעב.'), whySrc(SRC.nurse)]) });
   }
   return out.filter(c => !dismissed(c.key));
+}
+// A time typed as HH:MM, placed on the day closest to the old time (so 23:50 can mean last night).
+function nearTime(v, ref) {
+  const [h, m] = v.split(':').map(Number); const d = new Date(ref); d.setHours(h, m, 0, 0); const t = d.getTime();
+  return [t - DAY, t, t + DAY].reduce((a, b) => Math.abs(b - ref) < Math.abs(a - ref) ? b : a);
+}
+function editTimes(id) {
+  const e = S.events.find(x => x.id === id); if (!e) return;
+  const sv = (document.getElementById('ed-s') || {}).value, ev = (document.getElementById('ed-e') || {}).value;
+  if (!sv) return;
+  const start = nearTime(sv, e.start); let end = e.end ? nearTime(ev || hm(e.end), e.end) : null;
+  if (end != null) { while (end <= start) end += DAY; while (end - start > DAY) end -= DAY; }
+  if (start > Date.now() + MIN || (end != null && end > Date.now() + MIN)) return toast('השעה עוד לא הגיעה. בודקים את השעות', false);
+  if (end != null && end - start > 14 * HOUR) return toast('משך ארוך מדי. בודקים את השעות', false);
+  const f = { start, t: start }; if (end != null) f.end = end;
+  if (e.kind === 'breast' && e.segments && e.segments.length) {
+    if (e.segments.length === 1) f.segments = [{ side: e.segments[0].side, start, end }];
+    else {
+      const d = start - e.start, segs = e.segments.map(g => ({ side: g.side, start: g.start + d, end: g.end + d })).filter(g => g.start < end);
+      segs[segs.length - 1].end = end; f.segments = segs;
+    }
+  }
+  Store.updateEvent(id, f); closeSheet(); toast(`השעה עודכנה · ${end != null ? hm(start) + '–' + hm(end) : hm(start)}`, false);
 }
 function sleepEndAtTime(v) {
   const a = S.active.sleep; if (!a || !v) return;
@@ -392,6 +547,7 @@ function visitRows(v) {
     v.right != null && ['התחלה בימין / שמאל', `${Math.round(v.right * 100)}% / ${Math.round((1 - v.right) * 100)}%`],
     v.goalDays != null && S.feeding !== 'bottle' && ['ימים ביעד 3-4-8', `${v.goalDays} מתוך ${v.days}`],
     ageMonths() < 6 && ['זמן בטן ביום', r1(v.tummy)],
+    S.weights.length && ['שקילה אחרונה', `${fmtG(S.weights[S.weights.length - 1].g)} · ${dm(S.weights[S.weights.length - 1].at)}`],
   ].filter(Boolean);
 }
 function visitText() {
@@ -819,6 +975,7 @@ function fromStore() {
     feeding: sh.feeding || 'breast', goal348: sh.goal348 || 'auto', nurser: sh.nurser || 'א', eveningAck: sh.eveningAck || '', weeklyDay: sh.weeklyDay ?? 5, visitNotes: sh.visitNotes || '',
     contacts: { ...(sh.contacts || {}) },
     vitd: { ...(sh.vitd || {}) },
+    weights: Object.entries(sh.weights || {}).filter(([, v]) => v && v.g).map(([id, v]) => ({ id, at: v.at, g: v.g, by: letterOf(v.by) })).sort((a, b) => a.at - b.at),
     handoffs: (d.handoffs || []).map(h => ({ at: h.at, done: [...(h.done || [])] })),
     events: (st.events || []).map(e => ({ ...e, start: e.start ?? e.time, by: letterOf(e.by) })),
     active: {
@@ -942,8 +1099,8 @@ function onStore() {
   const st = Store.getState();
   if (st.phase !== 'ready') { wasReady = false; S = null; closeSheet(); return gate(st.phase); }
   fromStore();
-  if (['breast', 'sleep', 'event'].includes(sheetKind)) refreshSheet();
-  render(!wasReady); wasReady = true;
+  if (['breast', 'sleep', 'event', 'dups', 'weight'].includes(sheetKind)) refreshSheet();
+  render(!wasReady); wasReady = true; lockCheck();
 }
 function boot() {
   if (!Store.firebaseConfigured) {
@@ -1186,6 +1343,7 @@ function trends() {
     <section class="panel tint" data-k="sleep" data-enter style="--d:5"><header class="phead"><div><h2>מפת השינה</h2><p>כל יום פס אחד, חצות עד חצות</p></div></header>
       <div class="axis"><span>06</span><span>12</span><span>18</span><span>24</span><span>06</span></div>${rows}
       <div class="mlegend"><span><i></i>לילה</span><span><i style="opacity:.5"></i>תנומה</span><span><i style="background:none;border:2px dashed var(--sleep)"></i>צפויה</span><span><i style="width:6px;height:6px;background:var(--feed)"></i>האכלה</span></div></section>
+    ${weightPanel()}
     <section class="panel" data-enter style="--d:6"><header class="phead"><div><h2>האכלות ליום</h2><p>הנקה ובקבוק</p></div></header>${stack(feedDays, ['הנקה', 'בקבוק'], ['feed', 'bottle'], 'האכלות ליום')}</section>
     <section class="panel" data-enter style="--d:7"><header class="phead"><div><h2>מאכלים שטעמה</h2><p>מסומן באדום: הייתה תגובה</p></div></header>
       <div class="foods">${Object.keys(foods).length ? Object.entries(foods).map(([f, bad]) => `<span class="badge" data-k="${bad ? 'bottle' : 'solid'}"><i></i><span>${f}${bad ? ' · תגובה' : ''}</span></span>`).join('') : '<p class="empty">עוד אין</p>'}</div></section></div>`;
@@ -1365,6 +1523,8 @@ function analyze() {
   const f24 = last24().feeds;
   if (ageDays() <= 30 && f24 > 12) add({ tone: 'normal', prio: 4, title: 'הרבה הנקות היום', evidence: `${f24} הנקות ב-24 השעות האחרונות.`, src: SRC.plan + '; ' + SRC.nurse + ', עמ׳ 8',
     body: 'בשבועות הראשונים 8 עד 12 הנקות ביממה הן טווח רגיל, ולפעמים יותר. מניקים לפי דרישה, והגוף לומד מהדרישה.' });
+  const ws = weightStats();
+  if (ws && ws.tone === 'attention') add({ tone: 'attention', prio: 1, contact: ['tipa', 'nurse'], title: 'משקל: שווה לבדוק', evidence: `שקילה אחרונה: ${fmtG(ws.lw.g)} ב-${dm(ws.lw.at)}${ws.b ? `. משקל לידה: ${fmtG(ws.b.g)}` : ''}.`, src: SRC.nurse + ', עמ׳ 12', body: ws.note });
   const rank = { attention: 0, normal: 1, good: 2 };
   items.sort((x, y) => rank[x.tone] - rank[y.tone] || x.prio - y.prio);
   return { days, items };
@@ -1422,11 +1582,16 @@ function profile() {
       ${inviteBlock()}
       ${Store.isMock ? `<button class="btn2 wide" onclick="Store.switchUser()">החלפת הורה (מצב הדגמה)</button>` : ''}
       <button class="ghost" onclick="Store.signOut()">יציאה מהחשבון</button></section>
+    <section class="panel" data-enter style="--d:2"><header class="phead"><div><h2>נעילה בזיהוי פנים</h2><p>${localPrefs.lock ? 'פעילה בטלפון הזה' : 'כבויה · לכל טלפון בנפרד'}</p></div><span class="micon">${ic('lock')}</span></header>
+      <p class="hint" style="margin-top:0">פותחים את היומן עם זיהוי פנים או טביעת אצבע. אחרי דקה ברקע הוא ננעל שוב.</p>
+      ${localPrefs.lock ? `<button class="btn2 wide" onclick="lockDisable(this)">כיבוי הנעילה</button>` : `<button class="btn wide" onclick="lockEnable()">${ic('lock')}הפעלת נעילה</button>`}
+      <p class="src">הנעילה שומרת על היומן בטלפון. על הנתונים בענן שומרים חשבון Google עם אימות דו-שלבי, והרשאה רק לשני המיילים שלכם.</p></section>
     <section class="panel" data-enter style="--d:2"><header class="phead"><div><h2>מצב תצוגה</h2><p>אוטומטי: לילה בין 20:00 ל-06:00</p></div></header>
       <div class="seg full">${[['auto', 'אוטומטי'], ['light', 'יום'], ['night', 'לילה']].map(([k, l]) => `<button aria-pressed="${S.theme === k}" onclick="showFullNight=false;setS('theme','${k}')">${l}</button>`).join('')}</div></section>
     <section class="panel" data-enter style="--d:3"><header class="phead"><div><h2>נתונים</h2><p>הרישומים שמורים בענן ובטלפון, וזמינים גם בלי אינטרנט</p></div></header>
       <button class="btn2 wide" onclick="exportData()">${ic('doc')}הורדת גיבוי של כל הרישומים</button>
       <label class="btn2 wide" style="margin-top:8px;cursor:pointer">${ic('doc')}ייבוא רישומים מקובץ<input type="file" accept=".json,application/json" hidden onchange="importData(this)"></label>
+      <button class="btn2 wide" style="margin-top:8px" onclick="openSheet('dups')">${ic('list')}בדיקת רישומים כפולים</button>
       <p class="src">לייבוא רישומים שנשמרו לפני האפליקציה, למשל מאקסל. רישום שכבר קיים לא ייכנס פעמיים.</p></section></div>`;
 }
 
@@ -1499,6 +1664,7 @@ const SHEETS = {
     return head('הנקה', `התחלת ב${SIDE[a.segments[0].side]} ב-${hm(a.segments[0].start)}`) +
       `<div class="split">${split}</div><div class="sides">${sideBtn('R')}${sideBtn('L')}</div>
       <button class="btn wide" onclick="breastFinish()">סיימתי</button>
+      <button class="btn2 wide" style="margin-top:8px" onclick="sleepFromFeed(0)">${ic('sleep')}נרדמה · סיום והתחלת שינה</button>
       <button class="ghost" onclick="sure(this,()=>{Store.cancelBreast();closeSheet()})">ביטול בלי שמירה</button>`;
   },
   manualBreast() {
@@ -1522,6 +1688,10 @@ const SHEETS = {
       `<div style="text-align:center;font-size:52px;font-weight:800;letter-spacing:-.04em;margin:8px 0" data-from="${S.active.sleep.start}" data-base="0">${clock(Date.now() - S.active.sleep.start)}</div>
       <p class="lead" style="text-align:center" data-transfer="${S.active.sleep.start}">${transferText(S.active.sleep.start)}</p>
       <button class="btn wide" onclick="sleepEnd()">התעוררה עכשיו</button>`;
+    if (S.active.breast) return head('ההנקה עדיין פעילה', 'נרדמה בזמן ההנקה?') +
+      `<button class="btn wide" onclick="sleepFromFeed(0)">${ic('sleep')}נרדמה · לסיים את ההנקה</button>
+      <div class="pills" style="justify-content:center;margin-top:12px">${[5, 10].map(m => `<button onclick="sleepFromFeed(${m})">נרדמה לפני ${m} דק׳</button>`).join('')}</div>
+      <button class="ghost" onclick="sleepStart(0)">להתחיל שינה, ההנקה ממשיכה</button>`;
     const p = prediction();
     return head('שינה', p ? `התנומה הצפויה: בערך ${rng(hm(p[0]), hm(p[1]))}` : '') +
       `<button class="btn wide" onclick="sleepStart(0)">${ic('sleep')}נרדמה עכשיו</button>
@@ -1544,7 +1714,7 @@ const SHEETS = {
   },
   more() {
     return head('עוד', 'רישומים פחות נפוצים') +
-      `<div class="tiles">${S.feeding === 'breast' ? `<button class="tile" data-k="bottle" onclick="openSheet('bottle')">${ic('bottle')}בקבוק</button>` : ''}<button class="tile" data-k="solid" onclick="tummyLog()">${ic('tummy')}זמן בטן</button><button class="tile" data-k="pump" onclick="openSheet('pump')">${ic('pump')}שאיבה</button>${ageMonths() >= 5 ? `<button class="tile" data-k="solid" onclick="openSheet('solid')">${ic('solid')}אוכל מוצק</button>` : ''}<button class="tile" data-k="feed" onclick="openSheet('manualBreast')">${ic('undo')}הנקה בדיעבד</button></div>`;
+      `<div class="tiles">${S.feeding === 'breast' ? `<button class="tile" data-k="bottle" onclick="openSheet('bottle')">${ic('bottle')}בקבוק</button>` : ''}<button class="tile" data-k="solid" onclick="tummyLog()">${ic('tummy')}זמן בטן</button><button class="tile" data-k="pump" onclick="openSheet('pump')">${ic('pump')}שאיבה</button>${ageMonths() >= 5 ? `<button class="tile" data-k="solid" onclick="openSheet('solid')">${ic('solid')}אוכל מוצק</button>` : ''}<button class="tile" data-k="feed" onclick="openSheet('manualBreast')">${ic('undo')}הנקה בדיעבד</button><button class="tile" data-k="feed" onclick="openSheet('weight')">${ic('scale')}שקילה</button></div>`;
   },
   pump() {
     draft.r ??= 60; draft.l ??= 60;
@@ -1567,8 +1737,29 @@ const SHEETS = {
     const e = S.events.find(x => x.id === id); if (!e) return '';
     return head(describe(e), `${DAYS[new Date(e.start).getDay()]} ${dm(e.start)}`) +
       `<dl class="facts"><div><dt>שעה</dt><dd>${e.end ? rng(hm(e.start), hm(e.end)) : hm(e.start)}</dd></div><div><dt>נרשם ע״י</dt><dd>הורה ${e.by}׳</dd></div></dl>
+      <div style="display:grid;grid-template-columns:${e.end ? '1fr 1fr' : '1fr'};gap:8px">
+        <div class="field" style="margin:0"><label for="ed-s">${e.end ? 'התחלה' : 'שעה'}</label><input id="ed-s" type="time" class="input" dir="ltr" value="${hm(e.start)}"></div>
+        ${e.end ? `<div class="field" style="margin:0"><label for="ed-e">סיום</label><input id="ed-e" type="time" class="input" dir="ltr" value="${hm(e.end)}"></div>` : ''}</div>
+      <button class="btn2 wide" style="margin-top:8px" onclick="editTimes('${id}')">שמירת השעה</button>
       ${e.kind === 'sleep' ? `<button class="btn2 wide" onclick="Store.updateEvent('${id}', { rest: ${!e.rest} })">${e.rest ? 'סימון כתנומה' : 'סימון כמנוחה (לא נחשבת תנומה)'}</button>` : ''}
       <button class="btn2 wide danger" onclick="Store.deleteEvent('${id}');closeSheet();toast('נמחק',false)">מחיקה</button>`;
+  },
+  dups() {
+    const dp = dupPairs(30);
+    if (!dp.length) return head('רישומים כפולים', 'לא נמצאו רישומים כפולים ב-30 הימים האחרונים.');
+    const row = x => `<div style="display:flex;gap:10px;align-items:baseline;font-size:13.5px;padding:3px 0"><span dir="ltr" style="font-variant-numeric:tabular-nums">${x.end && x.end - x.start >= MIN ? hm(x.start) + '–' + hm(x.end) : hm(x.start)}</span><span>${describe(x)}</span><span style="margin-inline-start:auto;color:var(--muted)">${x.by}׳</span></div>`;
+    return head('רישומים כפולים', `${dp.length === 1 ? 'זוג אחד' : dp.length + ' זוגות'} ב-30 הימים האחרונים. השורה השנייה נרשמה מאוחר יותר.`) +
+      (dp.length > 1 ? `<button class="btn2 wide danger" style="margin-bottom:10px" onclick="dupDeleteAll(this)">מחיקת כל הכפולים (${dp.length})</button>` : '') +
+      dp.map(([a, b]) => `<div class="panel" style="padding:10px 12px;margin-bottom:8px"><div class="lead" style="margin:0 0 4px">${DAYS[new Date(a.start).getDay()]} ${dm(a.start)}</div>${row(a)}${row(b)}
+        <div class="pair" style="margin-top:8px"><button class="btn" onclick="Store.deleteEvent('${b.id}');toast('הכפול נמחק',false)">מחיקת השני</button><button class="btn2" onclick="notNow('${dupKey(a, b)}', Date.now() + 3650 * DAY);refreshSheet()">לא כפול</button></div></div>`).join('');
+  },
+  weight() {
+    const w = S.weights, lw = w[w.length - 1]; draft.wd ??= isoDate(Date.now()); draft.g ??= '';
+    return head('שקילה', lw ? `אחרונה: ${fmtG(lw.g)} ב-${dm(lw.at)}` : 'אם יש משקל לידה, מתחילים ממנו.') +
+      `<div class="field"><label for="w-d">תאריך</label><input id="w-d" type="date" class="input" value="${draft.wd}" max="${isoDate(Date.now())}" onchange="draft.wd=this.value"></div>
+      <div class="field"><label for="w-g">משקל בגרם</label><input id="w-g" class="input" type="number" inputmode="numeric" dir="ltr" placeholder="3250" value="${draft.g}" oninput="draft.g=this.value"></div>
+      <button class="btn wide" onclick="weightSave()">שמירה</button>
+      ${w.length ? `<div style="margin-top:14px">${w.slice().reverse().map(x => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line);font-size:14px"><span>${dm(x.at)}</span><b>${fmtG(x.g)}</b><span style="color:var(--muted)">${x.by}׳</span><button class="ghost" style="margin:0 auto 0 0;width:auto;flex:none;padding:4px 8px" onclick="weightDel(this,'${x.id}')">מחיקה</button></div>`).join('')}</div>` : ''}`;
   },
 
 };
