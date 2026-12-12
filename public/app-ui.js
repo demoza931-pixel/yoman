@@ -1111,7 +1111,7 @@ function today() {
   return `<header class="vhead"><div><h1>${title}</h1><p>${dm(a)} · ${list.length} רישומים · היום מתחיל ב-06:00</p></div>
     <div class="seg" role="group" aria-label="בחירת יום"><button aria-pressed="false" aria-label="יום קודם" onclick="dayOffset--;render(true)">${ic('prev')}</button><button aria-pressed="${dayOffset === 0}" onclick="dayOffset=0;render(true)">היום</button><button aria-pressed="false" aria-label="יום הבא" ${dayOffset === 0 ? 'disabled style="opacity:.35"' : ''} onclick="dayOffset++;render(true)">${ic('next')}</button></div></header>
     <div class="grid">
-    ${dayOffset === 0 ? goalPanel(0) + napPanel() + patternPanel() : goalPastPanel(dayOffset, 0)}
+    ${dayOffset === 0 ? goalPanel(0) + patternPanel() : goalPastPanel(dayOffset, 0)}
     ${ageMonths() < 6 ? `<section class="panel tint" data-k="solid" data-enter style="--d:5"><div class="row"><span class="licon">${ic('tummy')}</span><div><strong>זמן בטן: ${tummyToday(dayOffset) === 1 ? 'פעם אחת' : tummyToday(dayOffset) + ' פעמים'}</strong><small>הרבה פעמים קצרות עדיף על פעם אחת ארוכה</small></div>${dayOffset === 0 ? `<button class="ibtn" aria-label="רישום זמן בטן" onclick="tummyLog()">${ic('plus')}</button>` : ''}</div></section>` : ''}
     <section class="panel" data-enter style="--d:6"><header class="phead"><div><h2>ציר זמן</h2><p>לחיצה על רישום לפרטים ולמחיקה</p></div>
       <div class="tools">${kindSelect()}<button class="btn2" onclick="go('visit')">${ic('doc')}לביקור</button></div></header>
