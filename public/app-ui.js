@@ -171,13 +171,22 @@ function prediction() {
 const isNightSleep = t => { const h = new Date(t).getHours(); return ageMonths(t) < 2 ? (h >= 22 || h < 5) : (h >= 18 || h < 5); };
 
 // ---------- actions ----------
-function add(e) { delete e.by; lastAddedId = Store.addAnyEvent(e); buzz(); }
+// Feeding, tummy time or solids mean she is awake: a running sleep timer stops at that moment.
+const WAKE_KINDS = ['breast', 'bottle', 'tummy', 'solid'];
+let wokeMsg = '';
+function wakeIfAsleep(at) {
+  const a = S.active.sleep; if (!a || !(at > a.start)) return;
+  const r = closeSleep(Math.min(at, Date.now())); if (r) wokeMsg = `טיימר השינה נעצר ב-${hm(Math.min(at, Date.now()))} · ישנה ${dur(r.ms)}`;
+}
+function add(e) { delete e.by; if (WAKE_KINDS.includes(e.kind)) wakeIfAsleep(e.start); lastAddedId = Store.addAnyEvent(e); buzz(); }
 function buzz() { try { navigator.vibrate?.(15); } catch {} }
 function toast(msg, undo = true) {
+  const woke = wokeMsg; wokeMsg = '';
+  msg = [msg, woke].filter(Boolean).join('. ');
   document.getElementById('toastMsg').textContent = msg;
   document.getElementById('toastUndo').style.display = undo ? '' : 'none';
   const t = document.getElementById('toast'); t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 5000);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), woke ? 6000 : 5000);
 }
 document.getElementById('toastUndo').onclick = () => {
   if (lastAddedId) { Store.deleteEvent(lastAddedId); lastAddedId = null; }
@@ -190,7 +199,7 @@ function sure(btn, fn) {
   setTimeout(() => { delete btn.dataset.armed; btn.textContent = t; }, 3000);
 }
 // The running breastfeed and sleep live on the shared family doc, so both phones see them.
-function breastTap(side) { Store.tapSide(side); buzz(); openSheet('breast'); }
+function breastTap(side) { if (!S.active.breast) wakeIfAsleep(Date.now()); Store.tapSide(side); buzz(); openSheet('breast'); if (wokeMsg) toast('', false); }
 function breastFinish(at) {
   const a = S.active.breast; if (!a) return; const now = at || Date.now();
   const total = a.segments.reduce((x, s) => x + Math.max(0, Math.min(s.end || now, now) - s.start), 0);
@@ -199,11 +208,15 @@ function breastFinish(at) {
   closeSheet(); toast(`נשמרה הנקה · ${dur(total)}`);
 }
 function sleepStart(minsAgo = 0) { Store.updateFamily({ activeSleep: { start: Date.now() - minsAgo * MIN, by: myUid } }); buzz(); closeSheet(); toast('לילה טוב · טיימר שינה רץ', false); }
+function closeSleep(end) {
+  const a = S.active.sleep; if (!a) return null; Store.updateFamily({ activeSleep: null });
+  const ms = end - a.start, mo = ageMonths(), rest = mo >= 2 && mo < 4 && ms < 15 * MIN;
+  add({ kind: 'sleep', start: a.start, end, ...(rest ? { rest: true } : {}) });
+  return { ms, rest };
+}
 function sleepEnd(at) {
-  const a = S.active.sleep; if (!a) return; Store.updateFamily({ activeSleep: null });
-  const end = typeof at === 'number' ? at : Date.now(), ms = end - a.start, mo = ageMonths(), rest = mo >= 2 && mo < 4 && ms < 15 * MIN;
-  add({ kind: 'sleep', start: a.start, end, ...(rest ? { rest: true } : {}) }); closeSheet();
-  toast(rest ? `נרשמה מנוחה · ${dur(ms)}. לא נחשבת תנומה` : `התעוררה · ישנה ${dur(ms)}`);
+  const r = closeSleep(typeof at === 'number' ? at : Date.now()); if (!r) return; closeSheet();
+  toast(r.rest ? `נרשמה מנוחה · ${dur(r.ms)}. לא נחשבת תנומה` : `התעוררה · ישנה ${dur(r.ms)}`);
 }
 // ---------- family plan (PRD 1.2, D-22 to D-25) ----------
 const ROLE = p => p === S.nurser ? 'אמא' : 'אבא';
@@ -1474,6 +1487,7 @@ const SHEETS = {
       const n = nextSide();
       return head('הנקה', b ? `אחרון: ${SIDE[sideOf(b)]}, ${ago(b.end)}` : 'ההנקה הראשונה') +
         `<div class="sides">${['R', 'L'].map(s => `<button class="side ${s === n ? 'next' : ''}" onclick="breastTap('${s}')"><b>${SIDE[s]}</b><small>לחיצה להתחלה</small></button>`).join('')}</div>
+        ${S.active.sleep ? `<p class="lead" style="text-align:center;margin-top:8px">${ic('sleep')} טיימר השינה רץ. התחלת הנקה תעצור אותו.</p>` : ''}
         <button class="ghost" onclick="openSheet('manualBreast')">שכחת להפעיל? הוספה בדיעבד</button>`;
     }
     const now = Date.now(), cur = a.segments[a.segments.length - 1];
