@@ -1075,7 +1075,7 @@ function home() {
 const vitdKey = () => dayKey(startOfDay(Date.now()));
 function vitdCard() {
   const v = S.vitd[vitdKey()];
-  if (v) return `<section class="panel nowcard calm" data-enter><div class="row"><span class="licon">${ic('check')}</span><div><strong>ויטמין D: ניתן היום</strong><small>ב-${hm(v.at)} · הורה ${v.by}׳</small></div><button class="ghost" onclick="vitdSet(false)">ביטול</button></div></section>`;
+  if (v) return `<section class="panel calm" data-enter style="padding:8px 14px"><div style="display:flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap"><span style="display:inline-flex;width:16px;height:16px;flex:none">${ic('check')}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis">ויטמין D ניתן ב-${hm(v.at)} · הורה ${v.by}׳</span><button class="ghost" style="flex:none;width:auto;min-height:28px;padding:0 8px;font-size:12px" onclick="vitdSet(false)">ביטול</button></div></section>`;
   return `<section class="panel tint nowcard" data-k="solid" data-enter><div class="row"><span class="licon">${ic('sun')}</span><div><strong>תזכורת: ויטמין D</strong><small>פעם ביום. לוחצים אחרי שנתתם.</small></div></div>
     <button class="btn wide" onclick="vitdSet(true)">${ic('check')}בוצע</button></section>`;
 }
