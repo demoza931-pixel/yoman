@@ -37,7 +37,10 @@ let lastAddedId = null, toastTimer = null;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const pad = n => String(n).padStart(2, '0');
 
-function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
+// The app's day runs from 06:00 to 06:00, so a whole night belongs to the day it started.
+const DAY_START_H = 6;
+function startOfDay(t) { const d = new Date(t); if (d.getHours() < DAY_START_H) d.setDate(d.getDate() - 1); d.setHours(DAY_START_H, 0, 0, 0); return d.getTime(); }
+function midnightOf(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function isoDate(t) { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function blank() { return { baby: { name: 'דוגמה', birth: isoDate(Date.now() - 49 * DAY) }, parent: 'א', theme: 'auto', feeding: 'breast', goal348: 'auto', nurser: 'א', contacts: {}, handoffs: [], eveningAck: '', events: [], active: { breast: null, sleep: null } }; }
 function load() {
@@ -49,7 +52,7 @@ function save() { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(localPref
 // ---------- demo data ----------
 function seed(s) {
   s.events = [];
-  const today = startOfDay(Date.now());
+  const today = midnightOf(Date.now());
   const at = (d, h) => today - d * DAY + h * HOUR;
   const nowH = (Date.now() - today) / HOUR;
   for (let d = 3; d >= 0; d--) {
@@ -1066,7 +1069,7 @@ function today() {
   const a = startOfDay(Date.now()) + dayOffset * DAY, c = counts(dayOffset), y = counts(dayOffset - 1);
   let list = dayEvents(dayOffset); if (kindFilter !== 'all') list = list.filter(e => e.kind === kindFilter);
   const title = dayOffset === 0 ? 'היום' : dayOffset === -1 ? 'אתמול' : `יום ${DAYS[new Date(a).getDay()]}`;
-  return `<header class="vhead"><div><h1>${title}</h1><p>${dm(a)} · ${list.length} רישומים</p></div>
+  return `<header class="vhead"><div><h1>${title}</h1><p>${dm(a)} · ${list.length} רישומים · היום מתחיל ב-06:00</p></div>
     <div class="seg" role="group" aria-label="בחירת יום"><button aria-pressed="false" aria-label="יום קודם" onclick="dayOffset--;render(true)">${ic('prev')}</button><button aria-pressed="${dayOffset === 0}" onclick="dayOffset=0;render(true)">היום</button><button aria-pressed="false" aria-label="יום הבא" ${dayOffset === 0 ? 'disabled style="opacity:.35"' : ''} onclick="dayOffset++;render(true)">${ic('next')}</button></div></header>
     <div class="grid">
     ${dayOffset === 0 ? goalPanel(0) + napPanel() + patternPanel() : ''}
@@ -1136,7 +1139,7 @@ function trends() {
       ${metric({ title: 'חיתולים ביום', icon: 'diaper', k: 'diaper', value: one(mean(cur, 'diapers')), fmt: v => one(+v), delta: dl('diapers'), detail: 'ממוצע', d: 3 })}
       ${metric({ title: 'בקבוק ביום', icon: 'bottle', k: 'bottle', value: Math.round(mean(cur, 'ml')), detail: 'מ״ל בממוצע', d: 4 })}</div>
     <section class="panel tint" data-k="sleep" data-enter style="--d:5"><header class="phead"><div><h2>מפת השינה</h2><p>כל יום פס אחד, חצות עד חצות</p></div></header>
-      <div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>${rows}
+      <div class="axis"><span>06</span><span>12</span><span>18</span><span>24</span><span>06</span></div>${rows}
       <div class="mlegend"><span><i></i>לילה</span><span><i style="opacity:.5"></i>תנומה</span><span><i style="background:none;border:2px dashed var(--sleep)"></i>צפויה</span><span><i style="width:6px;height:6px;background:var(--feed)"></i>האכלה</span></div></section>
     <section class="panel" data-enter style="--d:6"><header class="phead"><div><h2>האכלות ליום</h2><p>הנקה ובקבוק</p></div></header>${stack(feedDays, ['הנקה', 'בקבוק'], ['feed', 'bottle'], 'האכלות ליום')}</section>
     <section class="panel" data-enter style="--d:7"><header class="phead"><div><h2>מאכלים שטעמה</h2><p>מסומן באדום: הייתה תגובה</p></div></header>
