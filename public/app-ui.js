@@ -1335,11 +1335,10 @@ function trends() {
   const foods = {}; evs('solid').forEach(e => { foods[e.food] = foods[e.food] || e.reaction === 'allergy'; });
   return `<header class="vhead"><div><h1>מגמות</h1><p>ממוצע יומי, בלי היום שעוד לא נגמר</p></div>
     <div class="seg" role="group" aria-label="תקופה">${[7, 14].map(n => `<button aria-pressed="${period === n}" onclick="period=${n};render(true)">${n} ימים</button>`).join('')}</div></header>
-    <div class="grid"><div class="summary" data-enter>
+    <div class="grid"><div class="summary" data-enter style="grid-template-columns:repeat(3,minmax(0,1fr))">
       ${metric({ title: 'האכלות ביום', icon: 'feed', k: 'feed', value: one(mean(cur, 'feeds')), fmt: v => one(+v), delta: dl('feeds'), detail: 'ממוצע', d: 1 })}
       ${metric({ title: 'שינה ביום', icon: 'sleep', k: 'sleep', value: mean(cur, 'sleep'), fmt: hmDur, delta: dl('sleep'), detail: rangeText(mean(cur, 'sleep')), d: 2 })}
-      ${metric({ title: 'חיתולים ביום', icon: 'diaper', k: 'diaper', value: one(mean(cur, 'diapers')), fmt: v => one(+v), delta: dl('diapers'), detail: 'ממוצע', d: 3 })}
-      ${metric({ title: 'בקבוק ביום', icon: 'bottle', k: 'bottle', value: Math.round(mean(cur, 'ml')), detail: 'מ״ל בממוצע', d: 4 })}</div>
+      ${metric({ title: 'חיתולים ביום', icon: 'diaper', k: 'diaper', value: one(mean(cur, 'diapers')), fmt: v => one(+v), delta: dl('diapers'), detail: 'ממוצע', d: 3 })}</div>
     <section class="panel tint" data-k="sleep" data-enter style="--d:5"><header class="phead"><div><h2>מפת השינה</h2><p>כל יום פס אחד, חצות עד חצות</p></div></header>
       <div class="axis"><span>06</span><span>12</span><span>18</span><span>24</span><span>06</span></div>${rows}
       <div class="mlegend"><span><i></i>לילה</span><span><i style="opacity:.5"></i>תנומה</span><span><i style="background:none;border:2px dashed var(--sleep)"></i>צפויה</span><span><i style="width:6px;height:6px;background:var(--feed)"></i>האכלה</span></div></section>
