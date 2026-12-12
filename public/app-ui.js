@@ -301,14 +301,10 @@ function myWindow() {
 function patternPanel() {
   const p = herPattern();
   if (!p.wake && !p.feedGap && !p.nightAvg) return '';
-  const rows = [
-    p.wake && ['sleep', 'ערה לפני תנומה טובה', `בערך ${minsTxt(p.wake)}`, `לגיל: ${minsTxt(wakeWindow()[0])} עד ${minsTxt(wakeWindow()[1])}`],
-    p.feedGap && ['feed', 'בין האכלות', `בערך ${minsTxt(p.feedGap)}`, 'מידע בלבד. מאכילים לפי סימני רעב'],
-    p.nightAvg && ['sleep', 'הרצף הארוך בלילה', `${hmDur(p.nightAvg)} בממוצע`, `השיא: ${hmDur(p.nightMax)}`],
-  ].filter(Boolean);
-  return `<section class="panel" data-enter><header class="phead"><div><h2>הקצב שלה</h2><p>מ-7 הימים האחרונים</p></div></header>
-    ${rows.map(([k, l, v, s]) => `<div class="row prow"><span class="licon" data-k="${k}">${ic(k === 'feed' ? 'feed' : 'sleep')}</span><div><strong>${l}: ${v}</strong><small>${s}</small></div></div>`).join('')}
-    ${why([whyText('הסוכן לומד מהרישומים שלכם. החיזוי של התנומה משתמש בקצב שלה כשיש לפחות 5 דוגמאות, ולא מתרחק מהטווח לגיל ביותר מרבע. זה מידע, לא יעד.')])}</section>`;
+  // Two short lines: the title with the wake window, then feeds and the night.
+  const l1 = p.wake ? `ערות לפני תנומה ${minsTxt(p.wake)}` : '';
+  const l2 = [p.feedGap && `בין האכלות ${minsTxt(p.feedGap)}`, p.nightAvg && `לילה ${hmDur(p.nightAvg)} (שיא ${hmDur(p.nightMax)})`].filter(Boolean).join(' · ');
+  return `<section class="panel" data-enter style="padding-block:10px;font-size:12.5px;line-height:1.6"><div class="pline"><b>הקצב שלה</b> · ${l1 || l2}</div>${l1 && l2 ? `<div class="pline">${l2}</div>` : ''}</section>`;
 }
 
 // ---------- the data guard (PRD ד-34): forgotten timers and missing logs come first ----------
