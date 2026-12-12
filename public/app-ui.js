@@ -1034,6 +1034,24 @@ function timers() {
 function ring(v, goal, label, k) {
   return `<div class="ring" data-k="${k}" style="--p:${Math.min(1, v / goal) * 100}%"><div><b>${v}<small>/${goal}</small></b></div><span>${label}</span></div>`;
 }
+// Was the 3-4-8 goal relevant on that day? From day 4 (milk arrival) to day 30, unless set by hand.
+function goalDay(off) {
+  if (S.goal348 === 'off' || S.feeding === 'bottle') return false;
+  const age = ageDays(startOfDay(Date.now()) + off * DAY + DAY);
+  return age >= 4 && (S.goal348 === 'on' || age <= 31);
+}
+function goalMissOn(off) {
+  const g = goalCounts(off);
+  return [g.feeds < 8 && `${g.feeds} מתוך 8 הנקות`, g.pee < 4 && `${g.pee} מתוך 4 חיתולים עם פיפי`, g.poop < 3 && `${g.poop} מתוך 3 חיתולים עם קקי`].filter(Boolean);
+}
+function goalPastPanel(off, d) {
+  if (!goalDay(off)) return '';
+  const g = goalCounts(off), miss = goalMissOn(off);
+  const note = miss.length ? `ביום הזה: ${miss.join(', ')}.` : 'ביום הזה עמדתם ביעד.';
+  return `<section class="panel tint" data-k="feed" data-enter style="--d:${d}"><header class="phead"><div><h2>יעד 3-4-8</h2><p>${dayLabel(off)}, מ-06:00 עד 06:00</p></div><span class="unit">${miss.length ? 'חסר' : 'עמדתם ביעד'}</span></header>
+    <div class="rings">${ring(g.feeds, 8, 'הנקות', 'feed')}${ring(g.pee, 4, 'חיתולי פיפי', 'diaper')}${ring(g.poop, 3, 'חיתולי קקי', 'diaper')}</div>
+    ${why([whyText(note), whySrc(SRC.nurse + ', עמ׳ 11 עד 12')])}</section>`;
+}
 function goalPanel(d) {
   if (!goalOn()) return '';
   const g = goalCounts(0), miss = goalMissing(), day = Math.floor(ageDays());
@@ -1078,7 +1096,7 @@ function today() {
   return `<header class="vhead"><div><h1>${title}</h1><p>${dm(a)} · ${list.length} רישומים · היום מתחיל ב-06:00</p></div>
     <div class="seg" role="group" aria-label="בחירת יום"><button aria-pressed="false" aria-label="יום קודם" onclick="dayOffset--;render(true)">${ic('prev')}</button><button aria-pressed="${dayOffset === 0}" onclick="dayOffset=0;render(true)">היום</button><button aria-pressed="false" aria-label="יום הבא" ${dayOffset === 0 ? 'disabled style="opacity:.35"' : ''} onclick="dayOffset++;render(true)">${ic('next')}</button></div></header>
     <div class="grid">
-    ${dayOffset === 0 ? goalPanel(0) + napPanel() + patternPanel() : ''}
+    ${dayOffset === 0 ? goalPanel(0) + napPanel() + patternPanel() : goalPastPanel(dayOffset, 0)}
     <div class="summary" data-enter style="grid-template-columns:repeat(3,minmax(0,1fr))">
       ${metric({ title: 'האכלות', icon: 'feed', k: 'feed', value: c.feeds, delta: c.feeds - y.feeds, detail: 'לעומת יום קודם', d: 1 })}
       ${metric({ title: 'שינה', icon: 'sleep', k: 'sleep', value: c.sleep, fmt: hmDur, delta: c.sleep - y.sleep, detail: 'שעות', d: 2 })}
@@ -1107,7 +1125,8 @@ function dayLabel(off) {
 function dayGroup(off, hideEmpty = false) {
   let l = dayEvents(off); if (kindFilter !== 'all') l = l.filter(e => e.kind === kindFilter);
   if (!l.length && hideEmpty) return '';
-  return `<h3 class="dayh"><span>${dayLabel(off)}</span><span>${l.length === 1 ? 'רישום אחד' : l.length + ' רישומים'}</span></h3>` + (l.map(evRow).join('') || '<p class="empty">אין רישומים ביום הזה</p>');
+  const gl = off < 0 && goalDay(off) ? (goalMissOn(off).length ? ' · <span class="gmiss">3-4-8 חסר</span>' : ' · <span class="gok">3-4-8 ✓</span>') : '';
+  return `<h3 class="dayh"><span>${dayLabel(off)}${gl}</span><span>${l.length === 1 ? 'רישום אחד' : l.length + ' רישומים'}</span></h3>` + (l.map(evRow).join('') || '<p class="empty">אין רישומים ביום הזה</p>');
 }
 function historyView() {
   const first = S.events.reduce((m, e) => Math.min(m, e.start), Date.now());
