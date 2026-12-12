@@ -1105,22 +1105,18 @@ function napPanel() {
     ${why([mw.mine ? whyData(`מהנתונים שלה: ${minsTxt(mw.med)} ערות לפני תנומה טובה, ${mw.n} פעמים ב-7 הימים האחרונים. לגיל: ${a0} עד ${a1} דק׳.`) : '', young ? whyText('לניובורן אין עדיין שעון ביולוגי. שימו לב לסימני עייפות: פיהוק, הסטת מבט, שפשוף עיניים, בהייה.') : '', whySrc(SRC.sleep + ', עמ׳ 5 עד 7')])}</section>`;
 }
 function today() {
-  const a = startOfDay(Date.now()) + dayOffset * DAY, c = counts(dayOffset), y = counts(dayOffset - 1);
+  const a = startOfDay(Date.now()) + dayOffset * DAY;
   let list = dayEvents(dayOffset); if (kindFilter !== 'all') list = list.filter(e => e.kind === kindFilter);
   const title = dayOffset === 0 ? 'היום' : dayOffset === -1 ? 'אתמול' : `יום ${DAYS[new Date(a).getDay()]}`;
   return `<header class="vhead"><div><h1>${title}</h1><p>${dm(a)} · ${list.length} רישומים · היום מתחיל ב-06:00</p></div>
     <div class="seg" role="group" aria-label="בחירת יום"><button aria-pressed="false" aria-label="יום קודם" onclick="dayOffset--;render(true)">${ic('prev')}</button><button aria-pressed="${dayOffset === 0}" onclick="dayOffset=0;render(true)">היום</button><button aria-pressed="false" aria-label="יום הבא" ${dayOffset === 0 ? 'disabled style="opacity:.35"' : ''} onclick="dayOffset++;render(true)">${ic('next')}</button></div></header>
     <div class="grid">
     ${dayOffset === 0 ? goalPanel(0) + napPanel() + patternPanel() : goalPastPanel(dayOffset, 0)}
-    <div class="summary" data-enter style="grid-template-columns:repeat(3,minmax(0,1fr))">
-      ${metric({ title: 'האכלות', icon: 'feed', k: 'feed', value: c.feeds, delta: c.feeds - y.feeds, detail: 'לעומת יום קודם', d: 1 })}
-      ${metric({ title: 'שינה', icon: 'sleep', k: 'sleep', value: c.sleep, fmt: hmDur, delta: c.sleep - y.sleep, detail: 'שעות', d: 2 })}
-      ${metric({ title: 'חיתולים', icon: 'diaper', k: 'diaper', value: c.diapers, delta: c.diapers - y.diapers, detail: 'לעומת יום קודם', d: 3 })}</div>
     ${ageMonths() < 6 ? `<section class="panel tint" data-k="solid" data-enter style="--d:5"><div class="row"><span class="licon">${ic('tummy')}</span><div><strong>זמן בטן: ${tummyToday(dayOffset) === 1 ? 'פעם אחת' : tummyToday(dayOffset) + ' פעמים'}</strong><small>הרבה פעמים קצרות עדיף על פעם אחת ארוכה</small></div>${dayOffset === 0 ? `<button class="ibtn" aria-label="רישום זמן בטן" onclick="tummyLog()">${ic('plus')}</button>` : ''}</div></section>` : ''}
     <section class="panel" data-enter style="--d:6"><header class="phead"><div><h2>ציר זמן</h2><p>לחיצה על רישום לפרטים ולמחיקה</p></div>
       <div class="tools">${kindSelect()}<button class="btn2" onclick="go('visit')">${ic('doc')}לביקור</button></div></header>
-      ${dayGroup(dayOffset) + dayGroup(dayOffset - 1)}
-      <details class="why week"><summary>השבוע האחרון</summary>${[2, 3, 4, 5, 6].map(i => dayGroup(dayOffset - i, true)).join('')}</details>
+      ${dayGroup(dayOffset)}
+      <details class="why week"><summary>השבוע האחרון</summary>${[1, 2, 3, 4, 5, 6].map(i => dayGroup(dayOffset - i, true)).join('')}</details>
       <button class="btn2 wide" style="margin-top:10px" onclick="histDays=14;go('history')">${ic('list')}היסטוריה מלאה</button>
     </section></div>`;
 }
