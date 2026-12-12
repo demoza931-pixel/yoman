@@ -809,6 +809,7 @@ function fromStore() {
     parent: letterOf(myUid), theme: localPrefs.theme || 'auto',
     feeding: sh.feeding || 'breast', goal348: sh.goal348 || 'auto', nurser: sh.nurser || 'א', eveningAck: sh.eveningAck || '', weeklyDay: sh.weeklyDay ?? 5, visitNotes: sh.visitNotes || '',
     contacts: { ...(sh.contacts || {}) },
+    vitd: { ...(sh.vitd || {}) },
     handoffs: (d.handoffs || []).map(h => ({ at: h.at, done: [...(h.done || [])] })),
     events: (st.events || []).map(e => ({ ...e, start: e.start ?? e.time, by: letterOf(e.by) })),
     active: {
@@ -1066,9 +1067,23 @@ function goalPanel(d) {
 function home() {
   let h = `<header class="vhead"><div><h1>מה עכשיו</h1><p class="status">${statusLine()}</p></div></header>`;
   h += timers();
-  h += `<div class="grid">${nowCard()}`;
+  h += `<div class="grid">${nowCard()}${vitdCard()}`;
   h += quickActions(homeActions(), 2, true);
   return h + `</div>`;
+}
+// ---------- daily vitamin D reminder (one tap marks it given, for both parents) ----------
+const vitdKey = () => dayKey(startOfDay(Date.now()));
+function vitdCard() {
+  const v = S.vitd[vitdKey()];
+  if (v) return `<section class="panel nowcard calm" data-enter><div class="row"><span class="licon">${ic('check')}</span><div><strong>ויטמין D: ניתן היום</strong><small>ב-${hm(v.at)} · הורה ${v.by}׳</small></div><button class="ghost" onclick="vitdSet(false)">ביטול</button></div></section>`;
+  return `<section class="panel tint nowcard" data-k="solid" data-enter><div class="row"><span class="licon">${ic('sun')}</span><div><strong>תזכורת: ויטמין D</strong><small>פעם ביום. לוחצים אחרי שנתתם.</small></div></div>
+    <button class="btn wide" onclick="vitdSet(true)">${ic('check')}בוצע</button></section>`;
+}
+function vitdSet(on) {
+  const k = vitdKey(), v = on ? { at: Date.now(), by: S.parent } : null;
+  if (v) S.vitd[k] = v; else delete S.vitd[k];
+  Store.updateFamily({ [`shared.vitd.${k}`]: v }); buzz(); render();
+  if (on) toast('נרשם: ויטמין D ניתן היום', false);
 }
 function nightHome() {
   const b = last('breast');
