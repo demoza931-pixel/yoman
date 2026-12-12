@@ -149,11 +149,17 @@ function last24() {
   const a = Date.now() - DAY, l = S.events.filter(e => e.start >= a);
   return { feeds: l.filter(e => e.kind === 'breast').length, pee: l.filter(e => e.kind === 'diaper' && e.type !== 'dirty').length, poop: l.filter(e => e.kind === 'diaper' && e.type !== 'wet').length };
 }
+// The goal follows the app's day (06:00 to 06:00): rings show today so far,
+// and "missing" is judged on yesterday, the last full day.
+function goalCounts(off) {
+  const l = dayEvents(off);
+  return { feeds: l.filter(e => e.kind === 'breast').length, pee: l.filter(e => e.kind === 'diaper' && e.type !== 'dirty').length, poop: l.filter(e => e.kind === 'diaper' && e.type !== 'wet').length };
+}
 function goalMissing() {
-  const g = last24();
+  const g = goalCounts(-1);
   return [g.feeds < 8 && `${g.feeds} מתוך 8 הנקות`, g.pee < 4 && `${g.pee} מתוך 4 חיתולים עם פיפי`, g.poop < 3 && `${g.poop} מתוך 3 חיתולים עם קקי`].filter(Boolean);
 }
-const goalJudgeable = () => ageDays() >= 4 && S.events.some(e => e.start < Date.now() - DAY);
+const goalJudgeable = () => ageDays() >= 4 && S.events.some(e => e.start < startOfDay(Date.now()) - DAY + HOUR);
 function nextSide() { const b = evs('breast').find(e => !e.noSide); return b ? (sideOf(b) === 'L' ? 'R' : 'L') : 'L'; }
 // A short sleep at 2-4 months (woke within 15 min) is "rest", not a nap, and does not reset the wake window (p.8).
 const lastRealSleep = () => evs('sleep').find(e => !e.rest);
@@ -627,7 +633,7 @@ function nowCandidates() {
   // 2. 3-4-8 missing
   if (goalOn() && goalJudgeable() && ageDays() >= 4 && goalMissing().length) out.push({ key: 'goal348', k: 'feed', icon: 'feed', title: 'חסר ביעד 3-4-8',
     text: 'להציע הנקה בכל סימן רעב.', act: ['ליעד המלא', "go('today')"],
-    why: why([whyData(`ב-24 השעות האחרונות: ${goalMissing().join(', ')}.`), whyText('היעד מהרגע שהחלב מגיע: לפחות 8 הנקות, 4 חיתולים עם פיפי ו-3 עם קקי ביממה. אם זה חוזר, כדאי לפנות ליועצת הנקה או לאחות טיפת חלב.'), contactChip('nurse'), contactChip('tipa'), whySrc(SRC.nurse + ', עמ׳ 11 עד 12')]) });
+    why: why([whyData(`אתמול (06:00 עד 06:00): ${goalMissing().join(', ')}.`), whyText('היעד מהרגע שהחלב מגיע: לפחות 8 הנקות, 4 חיתולים עם פיפי ו-3 עם קקי ביממה. אם זה חוזר, כדאי לפנות ליועצת הנקה או לאחות טיפת חלב.'), contactChip('nurse'), contactChip('tipa'), whySrc(SRC.nurse + ', עמ׳ 11 עד 12')]) });
   // 3. the agent's top "worth a look" (3-4-8 is already above)
   const top = analyze().items.find(x => x.tone === 'attention' && x.title !== 'לא הגענו ליעד 3-4-8');
   if (top) out.push({ key: 'agent:' + top.title, k: 'sleep', icon: 'spark', title: top.title, text: firstSentence(top.body), act: ['לכל התובנות', "insightTab='agent';go('insights')"],
@@ -1030,12 +1036,12 @@ function ring(v, goal, label, k) {
 }
 function goalPanel(d) {
   if (!goalOn()) return '';
-  const g = last24(), miss = goalMissing(), day = Math.floor(ageDays());
-  const note = day < 4 ? 'היעד מתחיל כשהחלב מגיע, בערך ביום 3 עד 5.'
-    : !miss.length ? 'עמדתם ביעד ב-24 השעות האחרונות. 8 עד 12 הנקות ביממה הן טווח רגיל בשבועות הראשונים, ולפעמים יותר.'
-    : !goalJudgeable() ? 'עוד לא עברו 24 שעות של רישום.'
-    : `ב-24 השעות האחרונות: ${miss.join(', ')}. אם זה חוזר, כדאי להתייעץ עם יועצת הנקה או אחות טיפת חלב.`;
-  return `<section class="panel tint" data-k="feed" data-enter style="--d:${d}"><header class="phead"><div><h2>יעד 3-4-8</h2><p>24 השעות האחרונות</p></div><span class="unit">${S.goal348 === 'auto' ? `יום ${day} מתוך 30` : 'פעיל ידנית'}</span></header>
+  const g = goalCounts(0), miss = goalMissing(), day = Math.floor(ageDays());
+  const metToday = g.feeds >= 8 && g.pee >= 4 && g.poop >= 3;
+  const todayTxt = metToday ? 'היום כבר עמדתם ביעד.' : 'הספירה של היום מתחילה ב-06:00 ונסגרת ב-06:00 מחר.';
+  const ydTxt = !goalJudgeable() ? '' : miss.length ? ` אתמול: ${miss.join(', ')}. אם זה חוזר, כדאי להתייעץ עם יועצת הנקה או אחות טיפת חלב.` : ' אתמול עמדתם ביעד. 8 עד 12 הנקות ביממה הן טווח רגיל בשבועות הראשונים, ולפעמים יותר.';
+  const note = day < 4 ? 'היעד מתחיל כשהחלב מגיע, בערך ביום 3 עד 5.' : todayTxt + ydTxt;
+  return `<section class="panel tint" data-k="feed" data-enter style="--d:${d}"><header class="phead"><div><h2>יעד 3-4-8</h2><p>היום מ-06:00, עד עכשיו</p></div><span class="unit">${S.goal348 === 'auto' ? `יום ${day} מתוך 30` : 'פעיל ידנית'}</span></header>
     <div class="rings">${ring(g.feeds, 8, 'הנקות', 'feed')}${ring(g.pee, 4, 'חיתולי פיפי', 'diaper')}${ring(g.poop, 3, 'חיתולי קקי', 'diaper')}</div>
     ${why([whyText(note), miss.length && goalJudgeable() && day >= 4 ? contactChip('nurse') + contactChip('tipa') : '', whySrc(SRC.nurse + ', עמ׳ 11 עד 12')])}</section>`;
 }
@@ -1285,7 +1291,7 @@ function analyze() {
   }
 
   // 8. 3-4-8
-  if (goalOn() && goalJudgeable() && goalMissing().length) add({ tone: 'attention', prio: 1, contact: ['nurse', 'tipa'], title: 'לא הגענו ליעד 3-4-8', evidence: `ב-24 השעות האחרונות: ${goalMissing().join(', ')}.`, src: SRC.nurse + ', עמ׳ 11 עד 12',
+  if (goalOn() && goalJudgeable() && goalMissing().length) add({ tone: 'attention', prio: 1, contact: ['nurse', 'tipa'], title: 'לא הגענו ליעד 3-4-8', evidence: `אתמול (06:00 עד 06:00): ${goalMissing().join(', ')}.`, src: SRC.nurse + ', עמ׳ 11 עד 12',
     body: 'אם זה חוזר, כדאי לפנות ליועצת הנקה או לאחות טיפת חלב. בינתיים להציע הנקה בכל סימן רעב.' });
 
   // 9. age milestones
