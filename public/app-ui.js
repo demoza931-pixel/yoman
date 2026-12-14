@@ -233,7 +233,30 @@ function sure(btn, fn) {
   setTimeout(() => { delete btn.dataset.armed; btn.textContent = t; }, 3000);
 }
 // The running breastfeed and sleep live on the shared family doc, so both phones see them.
-function breastTap(side) { if (!S.active.breast) wakeIfAsleep(Date.now()); Store.tapSide(side); buzz(); openSheet('breast'); if (wokeMsg) toast('', false); }
+// 15-minute breastfeed alert: vibrate, short chime, toast, and a system notification when allowed.
+const FEED_ALERT = 15 * MIN;
+let feedAlerted = +localStorage.getItem('feedAlerted') || 0, audioCtx = null;
+function feedMs(a, now = Date.now()) { return a.segments.reduce((x, s) => x + Math.max(0, Math.min(s.end || now, now) - s.start), 0); }
+// Called from a tap: unlock sound on iPhone and ask once for notification permission.
+function feedAlertPrep() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
+  try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+}
+function chime() {
+  try { const c = audioCtx; if (!c) return; [0, .35].forEach(d => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination);
+    const t = c.currentTime + d; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .3); o.start(t); o.stop(t + .32); }); } catch {}
+}
+function feedAlertCheck() {
+  const a = S.active.breast; if (!a || !a.segments?.length) return;
+  const key = a.segments[0].start; if (feedAlerted === key || feedMs(a) < FEED_ALERT) return;
+  feedAlerted = key; localStorage.setItem('feedAlerted', key);
+  const last = a.segments[a.segments.length - 1], side = last.end == null ? `, ${SIDE[last.side]}` : '';
+  const msg = `ההנקה עברה 15 דקות${side}`;
+  try { navigator.vibrate?.([300, 150, 300, 150, 300]); } catch {}
+  chime(); toast(msg, false);
+  try { if (window.Notification && Notification.permission === 'granted') navigator.serviceWorker?.getRegistration().then(r => r?.showNotification('יומן תינוק', { body: msg, tag: 'feed15', renotify: true, vibrate: [300, 150, 300] })); } catch {}
+}
+function breastTap(side) { feedAlertPrep(); if (!S.active.breast) wakeIfAsleep(Date.now()); Store.tapSide(side); buzz(); openSheet('breast'); if (wokeMsg) toast('', false); }
 function breastFinish(at) {
   const a = S.active.breast; if (!a) return; const now = at || Date.now();
   const total = a.segments.reduce((x, s) => x + Math.max(0, Math.min(s.end || now, now) - s.start), 0);
@@ -1766,6 +1789,7 @@ const SHEETS = {
 function tick() {
   document.querySelectorAll('[data-from]').forEach(el => { el.textContent = clock((+el.dataset.base || 0) + Date.now() - +el.dataset.from); });
   document.querySelectorAll('[data-transfer]').forEach(el => { el.textContent = transferText(+el.dataset.transfer); });
+  feedAlertCheck();
 }
 setInterval(tick, 1000);
 setInterval(() => { if (!sheetKind) render(); }, 60e3);
