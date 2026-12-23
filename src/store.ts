@@ -17,7 +17,7 @@ import {
 import { del, get } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
 import { auth, db } from './firebase'
-import type { ActiveBreast, AppState, Baby, Family, LogEvent, Settings, Side } from './types'
+import type { ActiveBreast, AppState, Baby, Family, LogEvent, Settings, Side, SpitUp } from './types'
 import { eventTime } from './types'
 
 /**
@@ -334,12 +334,18 @@ export function finishBreast(now = Date.now()): string | null {
       start: segments[0].start,
       end: segments[segments.length - 1].end,
       segments,
+      ...(active.spit ? { spit: active.spit } : {}),
     }
     batch.set(ref, eventDoc(event))
   }
   patch({ activeBreast: null })
   batch.commit().catch(report)
   return id
+}
+
+/** Marks (or clears, with null) a spit-up on the running feed; it is kept when the feed is saved. */
+export function setActiveSpit(spit: SpitUp | null) {
+  if (state.activeBreast) setActive({ ...state.activeBreast, spit })
 }
 
 export function cancelBreast() {

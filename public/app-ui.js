@@ -719,6 +719,7 @@ function visitData() {
     pee: m('pee'), poop: m('poop'), sleep: m('sleep'), naps: ev.filter(e => e.kind === 'sleep' && !e.rest && !isNightSleep(e.start)).length / k,
     nightAvg: nv.length ? nv.reduce((a, b) => a + b, 0) / nv.length : 0, nightMax: nv.length ? Math.max(...nv) : 0, right: r,
     goalDays: goalOn() || ageDays() <= 30 + n ? days.filter(c => c.feeds >= 8 && c.pee >= 4 && c.poop >= 3).length : null,
+    spit: ['small', 'big'].map(x => ev.filter(e => e.kind === 'breast' && e.spit === x).length),
     tummy: ev.filter(e => e.kind === 'tummy').length / k, signals: [...sig].filter(Boolean), moments: moments().filter(x => x.at >= from),
     att, asks: att.map(askFor) };
 }
@@ -727,6 +728,7 @@ function visitRows(v) {
   return [
     ['גיל', ageText()], ['האכלות ביום', r1(v.feeds)],
     v.breast && ['הנקות ביום', `${r1(v.breast)} · ממוצע ${dur(v.brDur)}`], v.bottle && ['בקבוקים ביום', `${r1(v.bottle)} · ${Math.round(v.ml)} מ״ל`],
+    v.spit[0] + v.spit[1] > 0 && ['הנקות עם פליטה', `${v.spit[0]} קטנות · ${v.spit[1]} גדולות`],
     ['חיתולי פיפי ביום', r1(v.pee)], ['חיתולי קקי ביום', r1(v.poop)],
     ['שינה ביממה', `${hmDur(v.sleep)} ש׳`], ['תנומות ביום', r1(v.naps)],
     v.nightMax && ['הרצף הארוך בלילה', `${hmDur(v.nightAvg)} · שיא ${hmDur(v.nightMax)}`],
@@ -1270,9 +1272,10 @@ function makeMockStore() {
     finishBreast: (now = Date.now()) => {
       const a = st.activeBreast; if (!a) return null; const segs = a.segments.map(s => ({ side: s.side, start: s.start, end: s.end ?? now }));
       st.activeBreast = null; const i = nid();
-      st.events = [{ kind: 'breast', id: i, by: a.by, createdAt: now, start: segs[0].start, end: segs.at(-1).end, segments: segs }, ...st.events]; emit(); return i;
+      st.events = [{ kind: 'breast', id: i, by: a.by, createdAt: now, start: segs[0].start, end: segs.at(-1).end, segments: segs, ...(a.spit ? { spit: a.spit } : {}) }, ...st.events]; emit(); return i;
     },
     cancelBreast: () => { st.activeBreast = null; emit(); },
+    setActiveSpit: spit => { st.activeBreast = { ...st.activeBreast, spit }; emit(); },
     setBaby: b => { st.baby = b; emit(); },
     exportJson: () => JSON.stringify({ baby: st.baby, events: st.events }, null, 2),
     switchUser: () => { st.user = st.user.uid === 'uA' ? { uid: 'uB', name: 'הורה ב' } : { uid: 'uA', name: 'הורה א' }; emit(); },
@@ -1478,9 +1481,20 @@ const KIND_FILTERS = [['all', 'הכול'], ['breast', 'הנקה'], ['bottle', '�
 function kindSelect() {
   return `<label class="filter">${ic('filter')}<select aria-label="סינון לפי סוג" onchange="kindFilter=this.value;render()">${KIND_FILTERS.map(([k, l]) => `<option value="${k}" ${kindFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
 }
+// ---------- spit-up mark on a breastfeed: * small, ** big ----------
+const SPIT = { small: ['*', 'קטנה'], big: ['**', 'גדולה'] };
+const spitStar = e => SPIT[e.spit] ? `<b class="spit" role="img" aria-label="פליטה ${SPIT[e.spit][1]}" title="פליטה ${SPIT[e.spit][1]}">${SPIT[e.spit][0]}</b>` : '';
+// id: a saved feed, or 'active' for the running one. Tapping the chosen size again clears it.
+function spitSet(id, v) {
+  const cur = id === 'active' ? S.active.breast : S.events.find(e => e.id === id); if (!cur) return;
+  const next = cur.spit === v ? null : v;
+  if (id === 'active') Store.setActiveSpit(next); else Store.updateEvent(id, { spit: next });
+  buzz(); refreshSheet();
+}
+const spitRow = (id, cur, label = 'פליטה') => `<div class="spitrow"><span>${label}</span><div class="pills">${Object.entries(SPIT).map(([k, [star, l]]) => `<button aria-pressed="${cur === k}" onclick="spitSet('${id}','${k}')"><b class="spit">${star}</b> ${l}</button>`).join('')}</div></div>`;
 function evRow(e) {
   const t = e.end && e.end - e.start >= MIN ? `${hm(e.start)}–${hm(e.end)}` : hm(e.start);
-  return `<button class="ev" onclick="openSheet('event','${e.id}')"><span class="t">${t}</span><span class="badge" data-k="${KIND[e.kind]}"><i></i><span>${describe(e)}</span></span><span class="who">${e.by}׳</span></button>`;
+  return `<button class="ev" onclick="openSheet('event','${e.id}')"><span class="t">${t}</span><span class="badge" data-k="${KIND[e.kind]}"><i></i><span>${describe(e)}</span>${spitStar(e)}</span><span class="who">${e.by}׳</span></button>`;
 }
 function dayLabel(off) {
   const a = startOfDay(Date.now()) + off * DAY;
@@ -1838,6 +1852,7 @@ const SHEETS = {
       const n = nextSide();
       return head('הנקה', b ? `אחרון: ${SIDE[sideOf(b)]}, ${ago(b.end)}` : 'ההנקה הראשונה') +
         `${whenRow()}<div class="sides">${['R', 'L'].map(s => `<button class="side ${s === n ? 'next' : ''}" onclick="breastTap('${s}')"><b>${SIDE[s]}</b><small>לחיצה להתחלה</small></button>`).join('')}</div>
+        ${b && Date.now() - b.end < 3 * HOUR ? spitRow(b.id, b.spit, `פליטה בהנקה מ-${hm(b.start)}`) : ''}
         ${S.active.sleep ? `<p class="lead" style="text-align:center;margin-top:8px">${ic('sleep')} טיימר השינה רץ. התחלת הנקה תעצור אותו.</p>` : ''}
         <button class="ghost" onclick="openSheet('manualBreast')">שכחת להפעיל? הוספה בדיעבד</button>`;
     }
@@ -1849,6 +1864,7 @@ const SHEETS = {
       return `<button class="side ${running ? 'on' : ''}" onclick="breastTap('${s}')"><b>${SIDE[s]}</b><span class="t" ${running ? `data-from="${cur.start}"` : ''} data-base="${base}">${clock(tot[s])}</span><small>${running ? 'פעיל · לחיצה להשהיה' : 'לחיצה למעבר'}</small></button>`; };
     return head('הנקה', `התחלת ב${SIDE[a.segments[0].side]} ב-${hm(a.segments[0].start)}`) +
       `<div class="split">${split}</div><div class="sides">${sideBtn('R')}${sideBtn('L')}</div>
+      ${spitRow('active', a.spit)}
       <button class="btn wide" onclick="breastFinish()">סיימתי</button>
       <button class="btn2 wide" style="margin-top:8px" onclick="sleepFromFeed()">${ic('sleep')}נרדמה · סיום והתחלת שינה</button>
       <button class="ghost" onclick="sure(this,()=>{Store.cancelBreast();feedSync();closeSheet()})">ביטול בלי שמירה</button>`;
@@ -1932,6 +1948,7 @@ const SHEETS = {
         <div class="field" style="margin:0"><label for="ed-s">${e.end ? 'התחלה' : 'שעה'}</label><input id="ed-s" type="time" class="input" dir="ltr" value="${hm(e.start)}"></div>
         ${e.end ? `<div class="field" style="margin:0"><label for="ed-e">סיום</label><input id="ed-e" type="time" class="input" dir="ltr" value="${hm(e.end)}"></div>` : ''}</div>
       <button class="btn2 wide" style="margin-top:8px" onclick="editTimes('${id}')">שמירת השעה</button>
+      ${e.kind === 'breast' ? spitRow(id, e.spit) : ''}
       ${e.kind === 'sleep' ? `<button class="btn2 wide" onclick="Store.updateEvent('${id}', { rest: ${!e.rest} })">${e.rest ? 'סימון כתנומה' : 'סימון כמנוחה (לא נחשבת תנומה)'}</button>` : ''}
       <button class="btn2 wide danger" onclick="Store.deleteEvent('${id}');closeSheet();toast('נמחק',false)">מחיקה</button>`;
   },

@@ -26,7 +26,11 @@ export interface BreastEvent extends BaseEvent {
   start: number
   end: number
   segments: Segment[]
+  spit?: SpitUp | null
 }
+
+/** Spit-up during or after a breastfeed. */
+export type SpitUp = 'small' | 'big'
 
 export type MilkType = 'breast' | 'formula'
 
@@ -53,6 +57,7 @@ export type LogEvent = BreastEvent | BottleEvent | OtherEvent
 export interface ActiveBreast {
   segments: { side: Side; start: number; end?: number }[]
   by?: string
+  spit?: SpitUp | null
 }
 
 export type Theme = 'auto' | 'light' | 'dark'
