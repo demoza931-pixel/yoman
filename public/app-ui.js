@@ -235,7 +235,7 @@ function sure(btn, fn) {
 // The running breastfeed and sleep live on the shared family doc, so both phones see them.
 // Alerts with the app closed: this phone's push address goes on the shared family doc,
 // and the phone that starts, pauses or ends a feed tells the free server (push-server/) when to send.
-const PUSH_URL = ''; // set after the server is published
+const PUSH_URL = 'https://yoman-push.demoza931.workers.dev/';
 const VAPID_PUBLIC = 'BDSIJDwjN7GdA0z2ssILXeHQ1LTq75bdQG1dQBg7JNETPxF2_bKuD5sxtTSjT8yUvZ19IOpK8lD4y1gmSngwiu0';
 const pushOK = () => !!PUSH_URL && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
