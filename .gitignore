@@ -33,3 +33,7 @@ firebase-debug.log
 
 *.xlsx
 *.csv
+
+# Push server secrets and local state
+.dev.vars*
+.wrangler

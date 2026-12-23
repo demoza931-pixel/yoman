@@ -1,0 +1,7 @@
+{
+  "name": "yoman-push",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "http_ece": "^1.2.1" }
+}

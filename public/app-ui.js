@@ -233,6 +233,90 @@ function sure(btn, fn) {
   setTimeout(() => { delete btn.dataset.armed; btn.textContent = t; }, 3000);
 }
 // The running breastfeed and sleep live on the shared family doc, so both phones see them.
+// Alerts with the app closed: this phone's push address goes on the shared family doc,
+// and the phone that starts, pauses or ends a feed tells the free server (push-server/) when to send.
+const PUSH_URL = ''; // set after the server is published
+const VAPID_PUBLIC = 'BDSIJDwjN7GdA0z2ssILXeHQ1LTq75bdQG1dQBg7JNETPxF2_bKuD5sxtTSjT8yUvZ19IOpK8lD4y1gmSngwiu0';
+const pushOK = () => !!PUSH_URL && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushOn = () => !!localPrefs.push && pushOK() && Notification.permission === 'granted';
+function urlB64(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)); }
+async function pushReg() {
+  const r = await Promise.race([navigator.serviceWorker.ready, new Promise(ok => setTimeout(ok, 8000))]);
+  if (!r) throw new Error('no service worker'); return r;
+}
+// Safe to call often: writes only when the address, the parent or the stored copy changed.
+async function pushSync() {
+  const r = await pushReg();
+  const sub = await r.pushManager.getSubscription() || await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(VAPID_PUBLIC) });
+  const j = sub.toJSON(), id = localPrefs.push || uid(), cur = Store.getState().doc?.shared?.push?.[id];
+  if (!cur || cur.endpoint !== j.endpoint || cur.uid !== myUid) Store.updateFamily({ [`shared.push.${id}`]: { uid: myUid, endpoint: j.endpoint, keys: j.keys, at: Date.now() } });
+  localPrefs.push = id; delete localPrefs.pushOff; save();
+  for (let i = 0; i < 30 && !pushSubs().some(x => x.id === id); i++) await new Promise(ok => setTimeout(ok, 100)); // until the local copy has it
+  if (S.active.breast) feedSync(); // turned on in the middle of a feed
+}
+async function pushEnable() {
+  if (!pushOK()) return toast(isIOS() ? 'באייפון צריך קודם להוסיף את היומן למסך הבית' : 'הדפדפן הזה לא תומך בהתראות', false);
+  try {
+    const perm = await Notification.requestPermission(); // first, while still inside the tap
+    if (perm !== 'granted') { render(); return toast('ההתראות חסומות. מאשרים אותן בהגדרות הטלפון', false); }
+    await pushSync(); render(); toast('ההתראות הופעלו בטלפון הזה', false);
+  } catch (e) { console.error(e); toast('ההפעלה לא הצליחה. בדקו חיבור לאינטרנט ונסו שוב', false); }
+}
+async function pushForget() {
+  const id = localPrefs.push; if (!id) return;
+  Store.updateFamily({ [`shared.push.${id}`]: null }); delete localPrefs.push; save(); if (S?.active.breast) feedSync();
+  try { await (await (await pushReg()).pushManager.getSubscription())?.unsubscribe(); } catch {}
+}
+async function pushDisable() { localPrefs.pushOff = true; await pushForget(); save(); render(); toast('ההתראות כובו בטלפון הזה', false); }
+async function pushTest() {
+  try {
+    await pushSync();
+    const s = pushSubs().filter(x => x.id === localPrefs.push); if (!s.length) throw new Error('not registered');
+    await pushPost({ kind: 'test', delay: 15000, subs: s }); toast('נועלים את הטלפון. ההתראה תגיע תוך 15 שניות', false);
+  }
+  catch (e) { console.error(e); toast('השליחה לא הצליחה. בדקו חיבור לאינטרנט ונסו שוב', false); }
+}
+const pushSubs = () => Object.entries(Store.getState().doc?.shared?.push || {})
+  .filter(([, s]) => s && memberUids.includes(s.uid)).sort((a, b) => b[1].at - a[1].at).slice(0, 6).map(([id, s]) => ({ id, endpoint: s.endpoint, keys: s.keys }));
+async function pushPost(body) {
+  // The server knows the family only by this hash.
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('yoman-push:' + Store.getState().family.id));
+  const key = [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join('');
+  // text/plain needs no preflight; keepalive lets it finish when the phone is locked right after the tap.
+  const r = await fetch(PUSH_URL, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key, ...body }) });
+  if (!r.ok) throw new Error('push server ' + r.status);
+  const { gone = [] } = await r.json();
+  gone.forEach(id => { if (Store.getState().doc?.shared?.push?.[id]) Store.updateFamily({ [`shared.push.${id}`]: null }); });
+}
+// What the server should do about the feed right now. delay null: nothing to send.
+function feedJob() {
+  const a = Store.getState().activeBreast, l = a?.segments?.at(-1), subs = pushSubs();
+  if (!l || l.end != null || !subs.length) return { kind: 'feed', delay: null };
+  const left = FEED_ALERT - feedMs(a); if (left < -MIN) return { kind: 'feed', delay: null };
+  return { kind: 'feed', delay: Math.max(0, left), feed: a.segments[0].start, side: l.side, subs };
+}
+// One request at a time, always with the latest state; when it fails, retry on reconnect or return to the app.
+let feedDirty = false, feedBusy = false;
+async function feedSync() {
+  if (!PUSH_URL || !S) return; feedDirty = true; if (feedBusy) return; feedBusy = true;
+  try { while (feedDirty) { feedDirty = false; await pushPost(feedJob()); } } catch (e) { feedDirty = true; console.warn(e); } finally { feedBusy = false; }
+}
+const feedRetry = () => { if (feedDirty) feedSync(); };
+addEventListener('online', feedRetry); document.addEventListener('visibilitychange', () => { if (!document.hidden) feedRetry(); });
+setInterval(feedRetry, 20e3);
+async function leave() { await pushForget(); Store.signOut(); }
+function pushPanel() {
+  if (!PUSH_URL) return '';
+  const blocked = pushOK() && Notification.permission === 'denied', on = pushOn(), needHome = isIOS() && !isInstalled();
+  const body = needHome ? '<p class="hint" style="margin-top:0">באייפון התראות עובדות רק מהמסך הבית: פותחים את היומן ב-Safari, לוחצים שיתוף ← הוספה למסך הבית, ונכנסים מהאייקון החדש.</p>'
+    : blocked ? '<p class="hint" style="margin-top:0">ההתראות חסומות. מאשרים אותן ליומן בהגדרות הטלפון, וחוזרים לכאן.</p>'
+    : on ? `<button class="btn wide" onclick="pushTest()">שליחת התראת בדיקה</button><button class="ghost" onclick="pushDisable()">כיבוי ההתראות בטלפון הזה</button>`
+    : `<button class="btn wide" onclick="pushEnable()">הפעלת התראות</button>`;
+  return `<section class="panel" data-enter style="--d:2"><header class="phead"><div><h2>התראות לטלפון</h2><p>${on ? 'פעילות בטלפון הזה' : 'כבויות · לכל טלפון בנפרד'}</p></div></header>
+      ${on ? '<p class="hint" style="margin-top:0">כשהנקה עוברת 15 דקות תגיע התראה, גם כשהאפליקציה סגורה.</p>' : ''}${body}</section>`;
+}
 // 15-minute breastfeed alert: vibrate, short chime, toast, and a system notification when allowed.
 const FEED_ALERT = 15 * MIN;
 let feedAlerted = +localStorage.getItem('feedAlerted') || 0, audioCtx = null;
@@ -240,27 +324,27 @@ function feedMs(a, now = Date.now()) { return a.segments.reduce((x, s) => x + Ma
 // Called from a tap: unlock sound on iPhone and ask once for notification permission.
 function feedAlertPrep() {
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
-  try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+  try { if (pushOK() && !localPrefs.pushOff && Notification.permission === 'default') Notification.requestPermission().then(p => p === 'granted' && pushSync()).catch(console.error); } catch {}
 }
 function chime() {
   try { const c = audioCtx; if (!c) return; [0, .35].forEach(d => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination);
     const t = c.currentTime + d; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .3); o.start(t); o.stop(t + .32); }); } catch {}
 }
 function feedAlertCheck() {
-  const a = S.active.breast; if (!a || !a.segments?.length) return;
+  const a = S?.active.breast; if (!a || !a.segments?.length) return;
   const key = a.segments[0].start; if (feedAlerted === key || feedMs(a) < FEED_ALERT) return;
   feedAlerted = key; localStorage.setItem('feedAlerted', key);
   const last = a.segments[a.segments.length - 1], side = last.end == null ? `, ${SIDE[last.side]}` : '';
   const msg = `ההנקה עברה 15 דקות${side}`;
   try { navigator.vibrate?.([300, 150, 300, 150, 300]); } catch {}
   chime(); toast(msg, false);
-  try { if (window.Notification && Notification.permission === 'granted') navigator.serviceWorker?.getRegistration().then(r => r?.showNotification('יומן תינוק', { body: msg, tag: 'feed15', renotify: true, vibrate: [300, 150, 300] })); } catch {}
+  try { if (!pushOn() && !localPrefs.pushOff && window.Notification && Notification.permission === 'granted') navigator.serviceWorker?.getRegistration().then(r => r?.showNotification('יומן תינוק', { body: msg, tag: 'feed15', renotify: true, vibrate: [300, 150, 300] })); } catch {}
 }
-function breastTap(side) { feedAlertPrep(); if (!S.active.breast) wakeIfAsleep(Date.now()); Store.tapSide(side); buzz(); openSheet('breast'); if (wokeMsg) toast('', false); }
+function breastTap(side) { feedAlertPrep(); if (!S.active.breast) wakeIfAsleep(Date.now()); Store.tapSide(side); feedSync(); buzz(); openSheet('breast'); if (wokeMsg) toast('', false); }
 function breastFinish(at) {
   const a = S.active.breast; if (!a) return; const now = at || Date.now();
   const total = a.segments.reduce((x, s) => x + Math.max(0, Math.min(s.end || now, now) - s.start), 0);
-  lastAddedId = Store.finishBreast(now) || null;
+  lastAddedId = Store.finishBreast(now) || null; feedSync();
   Store.updateFamily({ handoffs: [...(S.handoffs || []).slice(-60), { at: now, done: [] }] });
   closeSheet(); toast(`נשמרה הנקה · ${dur(total)}`);
 }
@@ -402,7 +486,7 @@ async function unlock(silent) {
     unlocked = true; showLock(false);
   } catch (_) { if (!silent) { const m = document.getElementById('lockMsg'); if (m) m.textContent = 'הזיהוי לא הצליח. נסו שוב.'; } }
 }
-function lockReset() { delete localPrefs.lock; save(); unlocked = false; showLock(false); Store.signOut(); }
+function lockReset() { delete localPrefs.lock; save(); unlocked = false; showLock(false); leave(); }
 function showLock(on) {
   let el = document.getElementById('lock');
   if (!on) { if (el) el.remove(); return; }
@@ -1123,7 +1207,8 @@ function onStore() {
   if (st.phase !== 'ready') { wasReady = false; S = null; closeSheet(); return gate(st.phase); }
   fromStore();
   if (['breast', 'sleep', 'event', 'dups', 'weight'].includes(sheetKind)) refreshSheet();
-  render(!wasReady); wasReady = true; lockCheck();
+  const first = !wasReady; render(first); wasReady = true; lockCheck();
+  if (first && !Store.isMock && !localPrefs.pushOff && pushOK() && Notification.permission === 'granted') pushSync().catch(console.error);
 }
 function boot() {
   if (!Store.firebaseConfigured) {
@@ -1602,7 +1687,8 @@ function profile() {
       <p class="hint" style="margin-top:0">את/ה הורה ${S.parent}׳${nameOf(S.parent) ? ` (${nameOf(S.parent)})` : ''}. ${memberUids.length > 1 ? `הורה ${S.parent === 'א' ? 'ב' : 'א'}׳: ${nameOf(S.parent === 'א' ? 'ב' : 'א') || 'מחובר/ת'}.` : 'ההורה השני עוד לא הצטרף. שולחים לו את קוד ההזמנה:'}</p>
       ${inviteBlock()}
       ${Store.isMock ? `<button class="btn2 wide" onclick="Store.switchUser()">החלפת הורה (מצב הדגמה)</button>` : ''}
-      <button class="ghost" onclick="Store.signOut()">יציאה מהחשבון</button></section>
+      <button class="ghost" onclick="leave()">יציאה מהחשבון</button></section>
+    ${pushPanel()}
     <section class="panel" data-enter style="--d:2"><header class="phead"><div><h2>נעילה בזיהוי פנים</h2><p>${localPrefs.lock ? 'פעילה בטלפון הזה' : 'כבויה · לכל טלפון בנפרד'}</p></div><span class="micon">${ic('lock')}</span></header>
       <p class="hint" style="margin-top:0">פותחים את היומן עם זיהוי פנים או טביעת אצבע. אחרי דקה ברקע הוא ננעל שוב.</p>
       ${localPrefs.lock ? `<button class="btn2 wide" onclick="lockDisable(this)">כיבוי הנעילה</button>` : `<button class="btn wide" onclick="lockEnable()">${ic('lock')}הפעלת נעילה</button>`}
@@ -1686,7 +1772,7 @@ const SHEETS = {
       `<div class="split">${split}</div><div class="sides">${sideBtn('R')}${sideBtn('L')}</div>
       <button class="btn wide" onclick="breastFinish()">סיימתי</button>
       <button class="btn2 wide" style="margin-top:8px" onclick="sleepFromFeed(0)">${ic('sleep')}נרדמה · סיום והתחלת שינה</button>
-      <button class="ghost" onclick="sure(this,()=>{Store.cancelBreast();closeSheet()})">ביטול בלי שמירה</button>`;
+      <button class="ghost" onclick="sure(this,()=>{Store.cancelBreast();feedSync();closeSheet()})">ביטול בלי שמירה</button>`;
   },
   manualBreast() {
     draft.side ??= nextSide(); draft.mins ??= 15; draft.ago ??= 30;

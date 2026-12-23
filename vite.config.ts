@@ -11,6 +11,7 @@ export default defineConfig(({ command }) => ({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png', 'app-ui.js'],
+      workbox: { importScripts: ['push-sw.js'] },
       manifest: {
         name: 'יומן תינוק',
         short_name: 'יומן תינוק',

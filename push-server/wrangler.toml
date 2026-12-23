@@ -1,0 +1,17 @@
+# Free Cloudflare plan, no card needed. The private key is a secret, never in this file.
+name = "yoman-push"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+ORIGIN = "https://demoza931-pixel.github.io"
+
+[[durable_objects.bindings]]
+name = "TIMER"
+class_name = "Timer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Timer"]
