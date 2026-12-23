@@ -3,6 +3,7 @@
 // Top-level on purpose: inline onclick handlers read these names.
 // ---------- icons (lucide-style) ----------
 const P = {
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   feed: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/>',
   bottle: '<path d="M8 2h8M9 2v2.8a4 4 0 0 1-.7 2.2L7.7 8A4 4 0 0 0 7 10.2V20a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-9.8a4 4 0 0 0-.7-2.2l-.6-1A4 4 0 0 1 15 4.8V2M7 15h10"/>',
   sleep: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
@@ -380,7 +381,17 @@ function napAlertCheck() {
   if (!sheetKind) render(); // shows the home card
   if (late < MIN) alertNow(`${babyName()} נרדמה? עוד לא סומנה שינה`, 'nap5');
 }
-function breastTap(side) { feedAlertPrep(); if (!S.active.breast) wakeIfAsleep(Date.now()); Store.tapSide(side); feedSync(); buzz(); openSheet('breast'); if (wokeMsg) toast('', false); }
+function breastTap(side) {
+  feedAlertPrep();
+  if (S.active.breast) Store.tapSide(side);
+  else {
+    const at = whenAt(), sl = S.active.sleep;
+    if (tooOld(at)) return;
+    if (sl && at <= sl.start) return toast(`טיימר השינה התחיל ב-${hm(sl.start)}. בוחרים שעה מאוחרת יותר`, false);
+    draft = {}; wakeIfAsleep(at); Store.tapSide(side, at); if (Date.now() - at >= FEED_ALERT) { feedAlerted = at; localStorage.setItem('feedAlerted', at); } // no alarm for time already known
+  }
+  feedSync(); buzz(); openSheet('breast'); if (wokeMsg) toast('', false);
+}
 function breastFinish(at) {
   const a = S.active.breast; if (!a) return; const now = at || Date.now();
   const total = a.segments.reduce((x, s) => x + Math.max(0, Math.min(s.end || now, now) - s.start), 0);
@@ -388,11 +399,17 @@ function breastFinish(at) {
   Store.updateFamily({ handoffs: [...(S.handoffs || []).slice(-60), { at: now, done: [] }] });
   closeSheet(); toast(`נשמרה הנקה · ${dur(total)}`);
 }
-function sleepStart(minsAgo = 0) { napHint = { sleep: true, at: Date.now() }; Store.updateFamily({ activeSleep: { start: Date.now() - minsAgo * MIN, by: myUid } }); jobSync('nap'); buzz(); closeSheet(); toast('לילה טוב · טיימר שינה רץ', false); }
+function sleepStart(at = Date.now()) {
+  if (tooOld(at)) return;
+  napHint = { sleep: true, at: Date.now() }; Store.updateFamily({ activeSleep: { start: at, by: myUid } }); jobSync('nap');
+  buzz(); closeSheet(); toast(Date.now() - at < MIN ? 'לילה טוב · טיימר שינה רץ' : `טיימר שינה רץ מ-${atLabel(at)}`, false);
+}
 // She fell asleep at the breast: save the feed now and start the sleep timer.
-function sleepFromFeed(minsAgo = 0) {
-  if (!S.active.breast) return sleepStart(minsAgo);
-  const at = Date.now() - minsAgo * MIN; breastFinish(at); sleepStart(minsAgo);
+function sleepFromFeed(at = Date.now()) {
+  const a = S.active.breast; if (!a) return sleepStart(at);
+  const cur = a.segments.at(-1);
+  if (at < cur.start + 1000) return toast(`ההנקה ב${SIDE[cur.side]} התחילה ב-${hm(cur.start)}. בוחרים שעה מאוחרת יותר`, false);
+  breastFinish(at); sleepStart(at);
   toast(`ההנקה נשמרה · טיימר שינה רץ מ-${hm(at)}`, false);
 }
 function closeSleep(end) {
@@ -546,8 +563,8 @@ document.addEventListener('visibilitychange', () => {
   if (localPrefs.lock && hiddenAt && Date.now() - hiddenAt > 60e3) { unlocked = false; lockCheck(); }
 });
 
-function tummyLog() {
-  add({ kind: 'tummy', start: Date.now() }); closeSheet();
+function tummyLog(at = Date.now()) {
+  add({ kind: 'tummy', start: at }); closeSheet();
   toast(`נרשם זמן בטן · ${tummyToday() + 1} היום`);
 }
 function tummyDue() {
@@ -652,13 +669,31 @@ function editTimes(id) {
   }
   Store.updateEvent(id, f); closeSheet(); toast(`השעה עודכנה · ${end != null ? hm(start) + '–' + hm(end) : hm(start)}`, false);
 }
-function sleepEndAtTime(v) {
-  const a = S.active.sleep; if (!a || !v) return;
-  const [hh, mm] = v.split(':').map(Number), d = new Date(); d.setHours(hh, mm, 0, 0);
-  let t = d.getTime(); if (t > Date.now()) t -= DAY;
-  if (t <= a.start) { toast('השעה לפני שהיא נרדמה', false); return; }
-  sleepEnd(t);
+function wokeAt(at) {
+  const a = S.active.sleep; if (!a) return;
+  if (at <= a.start) return toast(`היא נרדמה ב-${hm(a.start)}. בוחרים שעה מאוחרת יותר`, false);
+  sleepEnd(at);
 }
+// ---------- "when": now, a few minutes ago, or an exact time. Kept in draft: at (ms) or ago (minutes) ----------
+const whenAt = () => draft.at ?? Date.now() - (draft.ago || 0) * MIN;
+// HH:MM → the last time the clock showed it (so 23:50 typed at 00:10 is last night).
+function clockAt(v) { const [h, m] = v.split(':').map(Number), d = new Date(); d.setHours(h, m, 0, 0); if (d.getTime() > Date.now()) d.setDate(d.getDate() - 1); return d.getTime(); }
+const atLabel = at => (new Date(at).toDateString() === new Date().toDateString() ? '' : 'אתמול ') + hm(at);
+function tooOld(at) { if (Date.now() - at <= 14 * HOUR) return false; toast('השעה עוד לא הגיעה, או שעברו יותר מ-14 שעות', false); return true; }
+function whenPick(m) { draft.ago = m; delete draft.at; refreshSheet(); }
+// The clock pill updates in place: redrawing the sheet would close the phone's time wheel while it turns.
+function whenTime(inp) {
+  if (!inp.value) return; draft.at = clockAt(inp.value); const l = atLabel(draft.at);
+  inp.previousElementSibling.textContent = l; inp.parentElement.classList.add('on');
+  inp.closest('.pills').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  $sheet.querySelectorAll('[data-when]').forEach(e => { e.textContent = `${e.dataset.when} ב-${l}`; });
+}
+const clockPill = () => `<label class="tpill ${draft.at ? 'on' : ''}">${ic('clock')}<span>${draft.at ? atLabel(draft.at) : 'שעה אחרת'}</span><input type="time" aria-label="שעה אחרת" value="${draft.at ? hm(draft.at) : ''}" oninput="whenTime(this)" onclick="try{this.showPicker()}catch{}"></label>`;
+// opts: [minutes, label]. tap: run this right away instead of only choosing.
+const AGO = [[0, 'עכשיו'], [5, 'לפני 5 דק׳'], [10, 'לפני 10 דק׳'], [20, 'לפני 20 דק׳']];
+const whenRow = (opts = AGO, tap) => `<div class="pills when">${opts.map(([m, l]) => tap ? `<button onclick="${tap}(Date.now()-${m}*MIN)">${l}</button>` : `<button aria-pressed="${!draft.at && (draft.ago || 0) === m}" onclick="whenPick(${m})">${l}</button>`).join('')}${clockPill()}</div>`;
+// Main button text: "נרדמה עכשיו", or "נרדמה ב-21:40" once an exact time is chosen.
+const whenText = (verb, now) => `<span data-when="${verb}">${draft.at ? `${verb} ב-${atLabel(draft.at)}` : now}</span>`;
 
 // ---------- visit summary (PRD ד-35) ----------
 let visitSpan = 7;
@@ -1250,7 +1285,7 @@ function onStore() {
   const st = Store.getState();
   if (st.phase !== 'ready') { wasReady = false; S = null; closeSheet(); return gate(st.phase); }
   fromStore();
-  if (['breast', 'sleep', 'event', 'dups', 'weight'].includes(sheetKind)) refreshSheet();
+  if (['breast', 'sleep', 'event', 'dups', 'weight'].includes(sheetKind) && !$sheet.contains(document.activeElement?.closest('input'))) refreshSheet();
   const first = !wasReady; render(first); wasReady = true; lockCheck(); keepName(); napTouch();
   if (first && !Store.isMock && !localPrefs.pushOff && pushOK() && Notification.permission === 'granted') pushSync().catch(console.error);
 }
@@ -1794,15 +1829,15 @@ const SHEETS = {
   quick() {
     const q = [['breast', 'feed', 'feed', 'הנקה', `הבא בתור: ${SIDE[nextSide()]}`], ['bottle', 'bottle', 'bottle', 'בקבוק', 'כמות וסוג חלב'],
       ['sleep', 'sleep', 'sleep', S.active.sleep ? 'התעוררה' : 'שינה', S.active.sleep ? 'עצירת טיימר השינה' : 'נרדמה עכשיו או לפני כמה דקות'],
-      ['diaper', 'diaper', 'diaper', 'חיתול', 'רטוב, מלוכלך או שניהם'], ['tummy', 'solid', 'tummy', 'זמן בטן', 'לחיצה אחת רושמת פעם'], ['pump', 'pump', 'pump', 'שאיבה', 'כמות לכל צד'], ...(ageMonths() >= 5 ? [['solid', 'solid', 'solid', 'אוכל מוצק', 'מאכל, כמות ותגובה']] : [])];
-    return head('רישום מהיר', 'מה קרה עכשיו?') + `<div class="qlist">${q.map(([k, kind, icon, l, s]) => `<button data-k="${kind}" onclick="${k === 'sleep' && S.active.sleep ? 'sleepEnd()' : k === 'tummy' ? 'tummyLog()' : `openSheet('${k}')`}"><span class="licon">${ic(icon)}</span><div><strong>${l}</strong><small>${s}</small></div>${ic('next')}</button>`).join('')}</div>`;
+      ['diaper', 'diaper', 'diaper', 'חיתול', 'רטוב, מלוכלך או שניהם'], ['tummy', 'solid', 'tummy', 'זמן בטן', 'עכשיו או בשעה אחרת'], ['pump', 'pump', 'pump', 'שאיבה', 'כמות לכל צד'], ...(ageMonths() >= 5 ? [['solid', 'solid', 'solid', 'אוכל מוצק', 'מאכל, כמות ותגובה']] : [])];
+    return head('רישום מהיר', 'מה קרה עכשיו?') + `<div class="qlist">${q.map(([k, kind, icon, l, s]) => `<button data-k="${kind}" onclick="${k === 'sleep' && S.active.sleep ? 'sleepEnd()' : `openSheet('${k}')`}"><span class="licon">${ic(icon)}</span><div><strong>${l}</strong><small>${s}</small></div>${ic('next')}</button>`).join('')}</div>`;
   },
   breast() {
     const a = S.active.breast, b = last('breast');
     if (!a) {
       const n = nextSide();
       return head('הנקה', b ? `אחרון: ${SIDE[sideOf(b)]}, ${ago(b.end)}` : 'ההנקה הראשונה') +
-        `<div class="sides">${['R', 'L'].map(s => `<button class="side ${s === n ? 'next' : ''}" onclick="breastTap('${s}')"><b>${SIDE[s]}</b><small>לחיצה להתחלה</small></button>`).join('')}</div>
+        `${whenRow()}<div class="sides">${['R', 'L'].map(s => `<button class="side ${s === n ? 'next' : ''}" onclick="breastTap('${s}')"><b>${SIDE[s]}</b><small>לחיצה להתחלה</small></button>`).join('')}</div>
         ${S.active.sleep ? `<p class="lead" style="text-align:center;margin-top:8px">${ic('sleep')} טיימר השינה רץ. התחלת הנקה תעצור אותו.</p>` : ''}
         <button class="ghost" onclick="openSheet('manualBreast')">שכחת להפעיל? הוספה בדיעבד</button>`;
     }
@@ -1815,16 +1850,16 @@ const SHEETS = {
     return head('הנקה', `התחלת ב${SIDE[a.segments[0].side]} ב-${hm(a.segments[0].start)}`) +
       `<div class="split">${split}</div><div class="sides">${sideBtn('R')}${sideBtn('L')}</div>
       <button class="btn wide" onclick="breastFinish()">סיימתי</button>
-      <button class="btn2 wide" style="margin-top:8px" onclick="sleepFromFeed(0)">${ic('sleep')}נרדמה · סיום והתחלת שינה</button>
+      <button class="btn2 wide" style="margin-top:8px" onclick="sleepFromFeed()">${ic('sleep')}נרדמה · סיום והתחלת שינה</button>
       <button class="ghost" onclick="sure(this,()=>{Store.cancelBreast();feedSync();closeSheet()})">ביטול בלי שמירה</button>`;
   },
   manualBreast() {
     draft.side ??= nextSide(); draft.mins ??= 15; draft.ago ??= 30;
     return head('הנקה שנשכחה', 'הוספה בדיעבד') +
       `<div class="field"><label>צד</label><div class="seg full">${['R', 'L'].map(s => `<button ${pressed(draft.side, s)} onclick="draft.side='${s}';refreshSheet()">${SIDE[s]}</button>`).join('')}</div></div>
-      <div class="field"><label>מתי התחילה</label><div class="pills">${[15, 30, 60, 90].map(m => `<button ${pressed(draft.ago, m)} onclick="draft.ago=${m};refreshSheet()">לפני ${dur(m * MIN)}</button>`).join('')}</div></div>
+      <div class="field"><label>מתי התחילה</label>${whenRow([15, 30, 60, 90].map(m => [m, `לפני ${dur(m * MIN)}`]))}</div>
       <div class="field"><label>משך</label><div class="pills">${[5, 10, 15, 20, 30].map(m => `<button ${pressed(draft.mins, m)} onclick="draft.mins=${m};refreshSheet()">${m} דק׳</button>`).join('')}</div></div>
-      <button class="btn wide" onclick="const st=Date.now()-draft.ago*MIN,en=st+draft.mins*MIN;add({kind:'breast',start:st,end:en,segments:[{side:draft.side,start:st,end:en}]});closeSheet();toast('נשמרה הנקה')">שמירה</button>`;
+      <button class="btn wide" onclick="const st=whenAt(),en=Math.max(st+MIN,Math.min(st+draft.mins*MIN,Date.now()));add({kind:'breast',start:st,end:en,segments:[{side:draft.side,start:st,end:en}]});closeSheet();toast('נשמרה הנקה')">שמירה</button>`;
   },
   bottle() {
     const lb = last('bottle'); draft.milk ??= lb?.milk || 'breast'; draft.ml ??= lb?.ml || 90;
@@ -1832,47 +1867,51 @@ const SHEETS = {
       `<div class="seg full" style="margin-bottom:12px">${[['breast', 'חלב אם'], ['formula', 'תמ״ל']].map(([k, l]) => `<button ${pressed(draft.milk, k)} onclick="draft.milk='${k}';refreshSheet()">${l}</button>`).join('')}</div>
       <div class="amounts">${[60, 90, 120, 150].map(m => `<button ${pressed(draft.ml, m)} onclick="draft.ml=${m};refreshSheet()">${m}</button>`).join('')}</div>
       <div class="stepper"><button onclick="draft.ml+=10;refreshSheet()" aria-label="הוספת 10">+</button><span class="v">${draft.ml} <small>מ״ל</small></span><button onclick="draft.ml=Math.max(10,draft.ml-10);refreshSheet()" aria-label="הורדת 10">−</button></div>
-      <button class="btn wide" onclick="add({kind:'bottle',start:Date.now(),ml:draft.ml,milk:draft.milk});closeSheet();toast('נשמר בקבוק · '+draft.ml+' מ״ל')">שמירה</button>`;
+      ${whenRow()}
+      <button class="btn wide" onclick="add({kind:'bottle',start:whenAt(),ml:draft.ml,milk:draft.milk});closeSheet();toast('נשמר בקבוק · '+draft.ml+' מ״ל')">שמירה</button>`;
   },
   sleep() {
     if (S.active.sleep) return head('ישנה עכשיו', `נרדמה ב-${hm(S.active.sleep.start)}`) +
       `<div style="text-align:center;font-size:52px;font-weight:800;letter-spacing:-.04em;margin:8px 0" data-from="${S.active.sleep.start}" data-base="0">${clock(Date.now() - S.active.sleep.start)}</div>
       <p class="lead" style="text-align:center" data-transfer="${S.active.sleep.start}">${transferText(S.active.sleep.start)}</p>
-      <button class="btn wide" onclick="sleepEnd()">התעוררה עכשיו</button>`;
+      <button class="btn wide" onclick="wokeAt(whenAt())">${whenText('התעוררה', 'התעוררה עכשיו')}</button>
+      ${whenRow(AGO.slice(1), 'wokeAt')}`;
     if (S.active.breast) return head('ההנקה עדיין פעילה', 'נרדמה בזמן ההנקה?') +
-      `<button class="btn wide" onclick="sleepFromFeed(0)">${ic('sleep')}נרדמה · לסיים את ההנקה</button>
-      <div class="pills" style="justify-content:center;margin-top:12px">${[5, 10].map(m => `<button onclick="sleepFromFeed(${m})">נרדמה לפני ${m} דק׳</button>`).join('')}</div>
-      <button class="ghost" onclick="sleepStart(0)">להתחיל שינה, ההנקה ממשיכה</button>`;
+      `<button class="btn wide" onclick="sleepFromFeed(whenAt())">${ic('sleep')}${whenText('לסיים את ההנקה, נרדמה', 'נרדמה · לסיים את ההנקה')}</button>
+      ${whenRow(AGO.slice(1), 'sleepFromFeed')}
+      <button class="ghost" onclick="sleepStart(whenAt())">להתחיל שינה, ההנקה ממשיכה</button>`;
     const p = prediction();
     return head('שינה', p ? `התנומה הצפויה: בערך ${rng(hm(p[0]), hm(p[1]))}` : '') +
-      `<button class="btn wide" onclick="sleepStart(0)">${ic('sleep')}נרדמה עכשיו</button>
-      <div class="pills" style="justify-content:center;margin-top:12px">${[5, 10, 20].map(m => `<button onclick="sleepStart(${m})">לפני ${m} דק׳</button>`).join('')}</div>`;
+      `<button class="btn wide" onclick="sleepStart(whenAt())">${ic('sleep')}${whenText('נרדמה', 'נרדמה עכשיו')}</button>
+      ${whenRow(AGO.slice(1), 'sleepStart')}`;
   },
   diaper() {
-    const d = last('diaper'); draft.dago ??= 0;
+    const d = last('diaper'); 
     return head('חיתול', d ? `אחרון: ${DIAPER[d.type]}, ${ago(d.start)}` : '') +
-      `<div class="pills" style="justify-content:center;margin-bottom:12px">${[[0, 'עכשיו'], [30, 'לפני חצי שעה'], [60, 'לפני שעה'], [120, 'לפני שעתיים']].map(([m, l]) => `<button ${pressed(draft.dago, m)} onclick="draft.dago=${m};refreshSheet()">${l}</button>`).join('')}</div>
-      <div class="tiles">${['wet', 'dirty', 'both'].map(k => `<button class="tile" data-k="diaper" onclick="add({kind:'diaper',start:Date.now()-draft.dago*MIN,type:'${k}'});closeSheet();toast('נשמר חיתול · ${DIAPER[k]}')">${ic('diaper')}${DIAPER[k]}</button>`).join('')}</div>`;
+      `${whenRow([[0, 'עכשיו'], [30, 'לפני חצי שעה'], [60, 'לפני שעה'], [120, 'לפני שעתיים']])}
+      <div class="tiles">${['wet', 'dirty', 'both'].map(k => `<button class="tile" data-k="diaper" onclick="add({kind:'diaper',start:whenAt(),type:'${k}'});closeSheet();toast('נשמר חיתול · ${DIAPER[k]}')">${ic('diaper')}${DIAPER[k]}</button>`).join('')}</div>`;
   },
   fixSleep() {
     const a = S.active.sleep; if (!a) return head('אין טיימר שינה פעיל', '');
     const opts = [[15, '15 דק׳'], [30, 'חצי שעה'], [60, 'שעה'], [120, 'שעתיים']].filter(([m]) => Date.now() - m * MIN > a.start + 10 * MIN);
     return head('מתי היא התעוררה?', `נרדמה ב-${hm(a.start)}`) +
-      `<div class="pills" style="justify-content:center">${opts.map(([m, l]) => `<button onclick="sleepEnd(Date.now()-${m}*MIN)">לפני ${l}</button>`).join('')}</div>
-      <div class="field"><label for="wk">או שעה מדויקת</label><input id="wk" type="time" class="input" dir="ltr" value="${hm(Date.now())}"></div>
-      <button class="btn wide" onclick="sleepEndAtTime(document.getElementById('wk').value)">שמירה</button>
-      <button class="ghost" onclick="sleepEnd()">התעוררה עכשיו</button>`;
+      `${whenRow(opts.map(([m, l]) => [m, `לפני ${l}`]), 'wokeAt')}
+      <button class="btn wide" onclick="wokeAt(whenAt())">${whenText('התעוררה', 'התעוררה עכשיו')}</button>`;
   },
   more() {
     return head('עוד', 'רישומים פחות נפוצים') +
-      `<div class="tiles">${S.feeding === 'breast' ? `<button class="tile" data-k="bottle" onclick="openSheet('bottle')">${ic('bottle')}בקבוק</button>` : ''}<button class="tile" data-k="solid" onclick="tummyLog()">${ic('tummy')}זמן בטן</button><button class="tile" data-k="pump" onclick="openSheet('pump')">${ic('pump')}שאיבה</button>${ageMonths() >= 5 ? `<button class="tile" data-k="solid" onclick="openSheet('solid')">${ic('solid')}אוכל מוצק</button>` : ''}<button class="tile" data-k="feed" onclick="openSheet('manualBreast')">${ic('undo')}הנקה בדיעבד</button><button class="tile" data-k="feed" onclick="openSheet('weight')">${ic('scale')}שקילה</button></div>`;
+      `<div class="tiles">${S.feeding === 'breast' ? `<button class="tile" data-k="bottle" onclick="openSheet('bottle')">${ic('bottle')}בקבוק</button>` : ''}<button class="tile" data-k="solid" onclick="openSheet('tummy')">${ic('tummy')}זמן בטן</button><button class="tile" data-k="pump" onclick="openSheet('pump')">${ic('pump')}שאיבה</button>${ageMonths() >= 5 ? `<button class="tile" data-k="solid" onclick="openSheet('solid')">${ic('solid')}אוכל מוצק</button>` : ''}<button class="tile" data-k="feed" onclick="openSheet('manualBreast')">${ic('undo')}הנקה בדיעבד</button><button class="tile" data-k="feed" onclick="openSheet('weight')">${ic('scale')}שקילה</button></div>`;
+  },
+  tummy() {
+    return head('זמן בטן', `${tummyToday()} היום`) + `${whenRow()}<button class="btn wide" onclick="tummyLog(whenAt())">שמירה</button>`;
   },
   pump() {
     draft.r ??= 60; draft.l ??= 60;
     const st = k => `<div style="text-align:center"><div class="lead" style="margin:0">${k === 'r' ? 'ימין' : 'שמאל'}</div><div class="stepper" style="justify-content:center;gap:10px;margin-top:6px"><button onclick="draft.${k}+=10;refreshSheet()">+</button><span class="v" style="font-size:28px">${draft[k]}</span><button onclick="draft.${k}=Math.max(0,draft.${k}-10);refreshSheet()">−</button></div></div>`;
     return head('שאיבה', ageDays() <= 30 ? 'כמות לכל צד, במ״ל. בחודש הראשון אין חובה לשאוב או לבנות מלאי.' : 'כמות לכל צד, במ״ל') + `<div style="display:grid;grid-template-columns:1fr 1fr">${st('r')}${st('l')}</div>
       <div style="text-align:center;font-size:20px;font-weight:800;margin-top:10px">סה״כ ${draft.r + draft.l} מ״ל</div>
-      <button class="btn wide" onclick="add({kind:'pump',start:Date.now(),right:draft.r,left:draft.l});closeSheet();toast('נשמרה שאיבה')">שמירה</button>`;
+      ${whenRow()}
+      <button class="btn wide" onclick="add({kind:'pump',start:whenAt(),right:draft.r,left:draft.l});closeSheet();toast('נשמרה שאיבה')">שמירה</button>`;
   },
   solid() {
     draft.food ??= ''; draft.amount ??= 'טעימה'; draft.reaction ??= 'liked';
@@ -1882,7 +1921,8 @@ const SHEETS = {
       <div class="pills">${known.map(f => `<button ${pressed(draft.food, f)} onclick="draft.food='${f}';refreshSheet()">${f}</button>`).join('')}</div>
       <div class="field"><label>כמות</label><div class="pills">${['טעימה', 'חצי', 'מנה מלאה'].map(a => `<button ${pressed(draft.amount, a)} onclick="draft.amount='${a}';refreshSheet()">${a}</button>`).join('')}</div></div>
       <div class="field"><label>תגובה</label><div class="pills">${[['liked', 'אהבה'], ['disliked', 'לא אהבה'], ['allergy', 'תגובה אלרגית']].map(([k, l]) => `<button ${pressed(draft.reaction, k)} onclick="draft.reaction='${k}';refreshSheet()">${l}</button>`).join('')}</div></div>
-      <button class="btn wide" onclick="if(!draft.food.trim()){const i=document.querySelector('.sheet .input');i.placeholder='צריך לכתוב מה היא אכלה';i.focus();return}add({kind:'solid',start:Date.now(),food:draft.food.trim(),amount:draft.amount,reaction:draft.reaction});closeSheet();toast('נשמר')">שמירה</button>`;
+      ${whenRow()}
+      <button class="btn wide" onclick="if(!draft.food.trim()){const i=document.querySelector('.sheet .input');i.placeholder='צריך לכתוב מה היא אכלה';i.focus();return}add({kind:'solid',start:whenAt(),food:draft.food.trim(),amount:draft.amount,reaction:draft.reaction});closeSheet();toast('נשמר')">שמירה</button>`;
   },
   event(id) {
     const e = S.events.find(x => x.id === id); if (!e) return '';
