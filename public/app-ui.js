@@ -1217,7 +1217,7 @@ function gate(kind) {
       <div class="field"><label for="g-birth">תאריך לידה</label><input id="g-birth" type="date" class="input"></div>
       <button class="btn wide" onclick="createDiary(this)">יצירת היומן</button></section>
     <section class="panel tint" data-k="sleep"><header class="phead"><div><h2>יש לי קוד הזמנה</h2><p>ההורה השני מצטרף עם הקוד של ההורה הראשון</p></div></header>
-      <div class="field"><label for="g-code">קוד בן 6 תווים</label><input id="g-code" class="input" dir="ltr" autocapitalize="characters" maxlength="6" style="text-align:center;letter-spacing:.2em;font-weight:500"></div>
+      <div class="field"><label for="g-code">קוד בן 6 תווים</label><input id="g-code" class="input" dir="ltr" autocapitalize="characters" maxlength="6" style="text-align:center;letter-spacing:.2em;font-weight:400"></div>
       <button class="btn2 wide" onclick="joinDiary(this)">הצטרפות ליומן</button></section>
     <button class="ghost" onclick="Store.signOut()">יציאה מהחשבון</button>`);
   else st.innerHTML = shell(`<section class="panel"><p class="hint" style="margin:0">טוען...</p></section>`);
@@ -1534,7 +1534,7 @@ function trends() {
     sleeps.forEach(([s, e]) => { const x = Math.max(s, a), y = Math.min(e, b); if (y > x) marks += `<i class="${isNightSleep(s) ? '' : 'nap'}" style="right:${(x - a) / DAY * 100}%;width:${(y - x) / DAY * 100}%"></i>`; });
     evs('breast').concat(evs('bottle')).forEach(e => { if (e.start >= a && e.start < b) marks += `<i class="fd" style="right:${(e.start - a) / DAY * 100}%"></i>`; });
     if (d === 0) { if (p) marks += `<i class="pred" style="right:${(p[0] - a) / DAY * 100}%;width:${(p[1] - p[0]) / DAY * 100}%"></i>`; marks += `<span class="now" style="right:${(now - a) / DAY * 100}%"></span>`; }
-    rows += `<div class="mrow"><span class="lbl" style="${d === 0 ? 'font-weight:500' : 'color:var(--muted)'}">${d === 0 ? 'היום' : dm(a)}</span><div class="bar">${marks}</div></div>`;
+    rows += `<div class="mrow"><span class="lbl" style="${d === 0 ? 'font-weight:400' : 'color:var(--muted)'}">${d === 0 ? 'היום' : dm(a)}</span><div class="bar">${marks}</div></div>`;
   }
   const feedDays = days.slice().reverse().map(o => { const l = dayEvents(o); return { label: o === 0 ? 'היום' : dm(t0 + o * DAY), a: l.filter(e => e.kind === 'breast').length, b: 0 }; });
   const diaperDays = days.slice().reverse().map(o => { const l = dayEvents(o).filter(e => e.kind === 'diaper'); return { label: o === 0 ? 'היום' : dm(t0 + o * DAY), a: l.filter(e => e.type === 'wet').length, b: l.filter(e => e.type !== 'wet').length }; });
@@ -1892,7 +1892,7 @@ const SHEETS = {
   },
   sleep() {
     if (S.active.sleep) return head('ישנה עכשיו', `נרדמה ב-${hm(S.active.sleep.start)}`) +
-      `<div style="text-align:center;font-size:52px;font-weight:300;letter-spacing:-.04em;margin:8px 0" data-from="${S.active.sleep.start}" data-base="0">${clock(Date.now() - S.active.sleep.start)}</div>
+      `<div style="text-align:center;font-size:52px;font-weight:200;letter-spacing:-.04em;margin:8px 0" data-from="${S.active.sleep.start}" data-base="0">${clock(Date.now() - S.active.sleep.start)}</div>
       <p class="lead" style="text-align:center" data-transfer="${S.active.sleep.start}">${transferText(S.active.sleep.start)}</p>
       <button class="btn wide" onclick="wokeAt(whenAt())">${whenText('התעוררה', 'התעוררה עכשיו')}</button>
       ${whenRow(AGO.slice(1), 'wokeAt')}`;
@@ -1934,7 +1934,7 @@ const SHEETS = {
     draft.r ??= 60; draft.l ??= 60;
     const st = k => `<div style="text-align:center"><div class="lead" style="margin:0">${k === 'r' ? 'ימין' : 'שמאל'}</div><div class="stepper" style="justify-content:center;gap:10px;margin-top:6px"><button onclick="draft.${k}+=10;refreshSheet()">+</button><span class="v" style="font-size:28px">${draft[k]}</span><button onclick="draft.${k}=Math.max(0,draft.${k}-10);refreshSheet()">−</button></div></div>`;
     return head('שאיבה', ageDays() <= 30 ? 'כמות לכל צד, במ״ל. בחודש הראשון אין חובה לשאוב או לבנות מלאי.' : 'כמות לכל צד, במ״ל') + `<div style="display:grid;grid-template-columns:1fr 1fr">${st('r')}${st('l')}</div>
-      <div style="text-align:center;font-size:20px;font-weight:500;margin-top:10px">סה״כ ${draft.r + draft.l} מ״ל</div>
+      <div style="text-align:center;font-size:20px;font-weight:400;margin-top:10px">סה״כ ${draft.r + draft.l} מ״ל</div>
       ${whenRow()}
       <button class="btn wide" onclick="add({kind:'pump',start:whenAt(),right:draft.r,left:draft.l});closeSheet();toast('נשמרה שאיבה')">שמירה</button>`;
   },
