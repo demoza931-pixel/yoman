@@ -1035,7 +1035,8 @@ function statusLine() {
   return parts.length ? parts.join(' · ') : 'עוד אין רישומים';
 }
 function homeActions() {
-  return S.feeding === 'breast' ? ['breast', 'sleep', 'diaper', 'more'] : S.feeding === 'bottle' ? ['bottle', 'sleep', 'diaper', 'more'] : ['breast', 'bottle', 'sleep', 'diaper', 'more'];
+  const main = S.feeding === 'bottle' ? ['bottle', 'sleep', 'diaper'] : S.feeding === 'breast' ? ['breast', 'sleep', 'diaper', 'bottle'] : ['breast', 'bottle', 'sleep', 'diaper'];
+  return [...main, 'tummy', 'pump', ...(ageMonths() >= 5 ? ['solid'] : []), 'manualBreast', 'weight'];
 }
 const WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const isWeeklyDay = () => new Date().getDay() === Number(S.weeklyDay ?? 5);
@@ -1336,11 +1337,15 @@ const QUICK = () => ({
   bottle: ['bottle', 'bottle', 'בקבוק', "openSheet('bottle')"],
   sleep: ['sleep', 'sleep', S.active.sleep ? 'התעוררה' : 'שינה', S.active.sleep ? 'sleepEnd()' : "openSheet('sleep')"],
   diaper: ['diaper', 'diaper', 'חיתול', "openSheet('diaper')"],
-  more: ['ink', 'plus', 'עוד', "openSheet('more')"],
+  tummy: ['solid', 'tummy', 'זמן בטן', "openSheet('tummy')"],
+  pump: ['pump', 'pump', 'שאיבה', "openSheet('pump')"],
+  solid: ['solid', 'solid', 'אוכל מוצק', "openSheet('solid')"],
+  manualBreast: ['feed', 'undo', 'הנקה בדיעבד', "openSheet('manualBreast')"],
+  weight: ['feed', 'scale', 'שקילה', "openSheet('weight')"],
 });
 function quickActions(list, d = 0, big = false) {
   const q = QUICK();
-  return `<div class="actions${big ? ' big' : ''}" data-enter style="--d:${d};grid-template-columns:repeat(${list.length},minmax(0,1fr))">${list.map(k => { const [kind, icon, label, on] = q[k];
+  return `<div class="actions${big ? ' big' : ''}" data-enter style="--d:${d};grid-template-columns:repeat(${list.length === 9 ? 3 : Math.min(list.length, 4)},minmax(0,1fr))">${list.map(k => { const [kind, icon, label, on] = q[k];
     return `<button class="act" data-k="${kind}" onclick="${on}"><span class="dot">${ic(icon)}</span>${label}</button>`; }).join('')}</div>`;
 }
 
@@ -1450,7 +1455,7 @@ function nightHome() {
   let h = timers() + (g ? cardHtml(g) : '') + handoffCard() + `<div class="night" data-enter>`;
   if (b && !S.active.breast) h += `<div class="lead">הנקה אחרונה · ${ago(b.end)}</div><div class="big">${SIDE[sideOf(b)]}</div><span class="unit">הבא: ${SIDE[nextSide()]}</span>`;
   else if (!b) h += `<div class="lead">עוד אין הנקות</div>`;
-  h += quickActions(['breast', 'bottle', 'diaper']);
+  h += quickActions(homeActions());
   return h + `<button class="link" onclick="showFullNight=true;render()">הצגת המסך המלא</button></div>`;
 }
 function napPanel() {
@@ -1917,10 +1922,6 @@ const SHEETS = {
     return head('מתי היא התעוררה?', `נרדמה ב-${hm(a.start)}`) +
       `${whenRow(opts.map(([m, l]) => [m, `לפני ${l}`]), 'wokeAt')}
       <button class="btn wide" onclick="wokeAt(whenAt())">${whenText('התעוררה', 'התעוררה עכשיו')}</button>`;
-  },
-  more() {
-    return head('עוד', 'רישומים פחות נפוצים') +
-      `<div class="tiles">${S.feeding === 'breast' ? `<button class="tile" data-k="bottle" onclick="openSheet('bottle')">${ic('bottle')}בקבוק</button>` : ''}<button class="tile" data-k="solid" onclick="openSheet('tummy')">${ic('tummy')}זמן בטן</button><button class="tile" data-k="pump" onclick="openSheet('pump')">${ic('pump')}שאיבה</button>${ageMonths() >= 5 ? `<button class="tile" data-k="solid" onclick="openSheet('solid')">${ic('solid')}אוכל מוצק</button>` : ''}<button class="tile" data-k="feed" onclick="openSheet('manualBreast')">${ic('undo')}הנקה בדיעבד</button><button class="tile" data-k="feed" onclick="openSheet('weight')">${ic('scale')}שקילה</button></div>`;
   },
   tummy() {
     return head('זמן בטן', `${tummyToday()} היום`) + `${whenRow()}<button class="btn wide" onclick="tummyLog(whenAt())">שמירה</button>`;
