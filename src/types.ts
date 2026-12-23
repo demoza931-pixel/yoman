@@ -45,7 +45,7 @@ export interface BottleEvent extends BaseEvent {
 
 /** Sleep, diaper, pumping and solid food (design v9). Free-form extra fields. */
 export interface OtherEvent extends BaseEvent {
-  kind: 'sleep' | 'diaper' | 'pump' | 'solid' | 'tummy'
+  kind: 'sleep' | 'diaper' | 'pump' | 'solid' | 'tummy' | 'spit'
   start: number
   end?: number
   [field: string]: unknown

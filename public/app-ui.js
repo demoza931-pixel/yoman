@@ -129,7 +129,7 @@ function isNight() {
 }
 const SIDE = { R: 'ימין', L: 'שמאל' };
 const sideOf = e => e.segments[e.segments.length - 1].side;
-const KIND = { breast: 'feed', bottle: 'bottle', sleep: 'sleep', diaper: 'diaper', solid: 'solid', pump: 'pump', tummy: 'solid' };
+const KIND = { breast: 'feed', bottle: 'bottle', sleep: 'sleep', diaper: 'diaper', solid: 'solid', pump: 'pump', tummy: 'solid', spit: 'solid' };
 const DIAPER = { wet: 'רטוב', dirty: 'מלוכלך', both: 'שניהם' };
 
 // ---------- queries ----------
@@ -189,10 +189,11 @@ function add(e) {
 }
 // ---------- duplicate logs: same kind at the same time, often both parents logging ----------
 let dupMsg = '';
-const KIND_NAME = { breast: 'הנקה', bottle: 'בקבוק', diaper: 'חיתול', tummy: 'זמן בטן', pump: 'שאיבה', solid: 'אוכל', sleep: 'שינה' };
+const KIND_NAME = { breast: 'הנקה', bottle: 'בקבוק', diaper: 'חיתול', tummy: 'זמן בטן', pump: 'שאיבה', solid: 'אוכל', sleep: 'שינה', spit: 'פליטה' };
 function isDup(a, b) {
   if (a === b || a.kind !== b.kind || (a.id && a.id === b.id)) return false;
   if (a.kind === 'diaper' && a.type !== b.type) return false;
+  if (a.kind === 'spit') return a.size === b.size && Math.abs(a.start - b.start) < 2 * MIN; // several in a row are real
   if (Math.abs(a.start - b.start) < 5 * MIN) return true;
   // two sleeps or two feeds that overlap in time are the same thing logged twice
   return (a.kind === 'sleep' || a.kind === 'breast') && a.end && b.end && a.start < b.end && b.start < a.end;
@@ -719,7 +720,7 @@ function visitData() {
     pee: m('pee'), poop: m('poop'), sleep: m('sleep'), naps: ev.filter(e => e.kind === 'sleep' && !e.rest && !isNightSleep(e.start)).length / k,
     nightAvg: nv.length ? nv.reduce((a, b) => a + b, 0) / nv.length : 0, nightMax: nv.length ? Math.max(...nv) : 0, right: r,
     goalDays: goalOn() || ageDays() <= 30 + n ? days.filter(c => c.feeds >= 8 && c.pee >= 4 && c.poop >= 3).length : null,
-    spit: ['small', 'big'].map(x => ev.filter(e => e.kind === 'breast' && e.spit === x).length),
+    spit: ['small', 'big'].map(x => ev.filter(e => (e.kind === 'breast' ? e.spit : e.kind === 'spit' && e.size) === x).length),
     tummy: ev.filter(e => e.kind === 'tummy').length / k, signals: [...sig].filter(Boolean), moments: moments().filter(x => x.at >= from),
     att, asks: att.map(askFor) };
 }
@@ -728,7 +729,7 @@ function visitRows(v) {
   return [
     ['גיל', ageText()], ['האכלות ביום', r1(v.feeds)],
     v.breast && ['הנקות ביום', `${r1(v.breast)} · ממוצע ${dur(v.brDur)}`], v.bottle && ['בקבוקים ביום', `${r1(v.bottle)} · ${Math.round(v.ml)} מ״ל`],
-    v.spit[0] + v.spit[1] > 0 && ['הנקות עם פליטה', `${v.spit[0]} קטנות · ${v.spit[1]} גדולות`],
+    v.spit[0] + v.spit[1] > 0 && ['פליטות', `${v.spit[0]} קטנות · ${v.spit[1]} גדולות`],
     ['חיתולי פיפי ביום', r1(v.pee)], ['חיתולי קקי ביום', r1(v.poop)],
     ['שינה ביממה', `${hmDur(v.sleep)} ש׳`], ['תנומות ביום', r1(v.naps)],
     v.nightMax && ['הרצף הארוך בלילה', `${hmDur(v.nightAvg)} · שיא ${hmDur(v.nightMax)}`],
@@ -1204,7 +1205,7 @@ function inviteBlock() {
 // ---------- before the diary is ready: sign in, create or join ----------
 function gate(kind) {
   document.documentElement.dataset.theme = 'light';
-  ['top', 'dock'].forEach(id => { document.getElementById(id).hidden = true; });
+  ['top', 'dock', 'fab'].forEach(id => { document.getElementById(id).hidden = true; });
   document.querySelector('.foot').hidden = true;
   const shell = body => `<header class="vhead"><div><h1>יומן תינוק</h1><p>מעקב שינה ואוכל, משותף לשני ההורים</p></div></header><div class="grid">${body}<p id="g-msg" class="hint" style="color:var(--coral)"></p></div>`;
   const st = document.getElementById('stage');
@@ -1328,6 +1329,7 @@ function describe(e) {
   if (e.kind === 'solid') return `אוכל · ${e.food} (${e.amount})${e.reaction === 'allergy' ? ' · תגובה!' : ''}`;
   if (e.kind === 'pump') return `שאיבה · ${e.right + e.left} מ״ל`;
   if (e.kind === 'tummy') return 'זמן בטן';
+  if (e.kind === 'spit') return `פליטה ${SPIT[e.size][1]}`;
 }
 const QUICK = () => ({
   breast: ['feed', 'feed', 'הנקה', "openSheet('breast')"],
@@ -1357,6 +1359,7 @@ function renderTop() {
     <button class="ask" onclick="openSheet('quick')" aria-label="רישום מהיר"><span class="orb" aria-hidden="true"></span><span class="prompt">${prompt}</span>${ic('search')}</button>`;
 }
 let indPos = 'width:0';
+document.getElementById('fab').innerHTML = ic('plus');
 function renderDock() {
   const items = [['home', 'home', 'בית'], ['today', 'list', 'היום'], ['trends', 'chart', 'מגמות'], ['insights', 'bulb', 'תובנות']];
   const dock = document.getElementById('dock');
@@ -1477,13 +1480,14 @@ function today() {
     </section></div>`;
 }
 // ---------- timeline rows ----------
-const KIND_FILTERS = [['all', 'הכול'], ['breast', 'הנקה'], ['bottle', 'בקבוק'], ['sleep', 'שינה'], ['diaper', 'חיתול'], ['solid', 'אוכל'], ['tummy', 'זמן בטן'], ['pump', 'שאיבה']];
+const KIND_FILTERS = [['all', 'הכול'], ['breast', 'הנקה'], ['bottle', 'בקבוק'], ['sleep', 'שינה'], ['diaper', 'חיתול'], ['solid', 'אוכל'], ['tummy', 'זמן בטן'], ['pump', 'שאיבה'], ['spit', 'פליטה']];
 function kindSelect() {
   return `<label class="filter">${ic('filter')}<select aria-label="סינון לפי סוג" onchange="kindFilter=this.value;render()">${KIND_FILTERS.map(([k, l]) => `<option value="${k}" ${kindFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
 }
 // ---------- spit-up mark on a breastfeed: * small, ** big ----------
 const SPIT = { small: ['*', 'קטנה'], big: ['**', 'גדולה'] };
-const spitStar = e => SPIT[e.spit] ? `<b class="spit" role="img" aria-label="פליטה ${SPIT[e.spit][1]}" title="פליטה ${SPIT[e.spit][1]}">${SPIT[e.spit][0]}</b>` : '';
+const spitStar = e => { const z = SPIT[e.spit || e.size]; return z ? `<b class="spit" role="img" aria-label="פליטה ${z[1]}" title="פליטה ${z[1]}">${z[0]}</b>` : ''; };
+function spitLog(size) { add({ kind: 'spit', start: whenAt(), size }); closeSheet(); toast(`נרשמה פליטה ${SPIT[size][1]}`); }
 // id: a saved feed, or 'active' for the running one. Tapping the chosen size again clears it.
 function spitSet(id, v) {
   const cur = id === 'active' ? S.active.breast : S.events.find(e => e.id === id); if (!cur) return;
@@ -1799,7 +1803,7 @@ function profile() {
 let counting = 0;
 function render(anim = false) {
   if (!S) return;
-  ['top', 'dock'].forEach(id => { document.getElementById(id).hidden = false; });
+  ['top', 'dock', 'fab'].forEach(id => { document.getElementById(id).hidden = false; });
   document.querySelector('.foot').hidden = false;
   const night = isNight();
   document.documentElement.dataset.theme = night ? 'night' : 'light';
@@ -1920,6 +1924,11 @@ const SHEETS = {
   },
   tummy() {
     return head('זמן בטן', `${tummyToday()} היום`) + `${whenRow()}<button class="btn wide" onclick="tummyLog(whenAt())">שמירה</button>`;
+  },
+  spit() {
+    const l = last('spit');
+    return head('פליטה', l ? `אחרונה: ${SPIT[l.size][1]}, ${ago(l.start)}` : 'קטנה או גדולה?') + whenRow() +
+      `<div class="tiles two">${Object.entries(SPIT).map(([k, [star, n]]) => `<button class="tile" data-k="solid" onclick="spitLog('${k}')"><b class="spit">${star}</b>${n}</button>`).join('')}</div>`;
   },
   pump() {
     draft.r ??= 60; draft.l ??= 60;
