@@ -129,7 +129,7 @@ function isNight() {
 }
 const SIDE = { R: 'ימין', L: 'שמאל' };
 const sideOf = e => e.segments[e.segments.length - 1].side;
-const KIND = { breast: 'feed', bottle: 'bottle', sleep: 'sleep', diaper: 'diaper', solid: 'solid', pump: 'pump', tummy: 'solid', spit: 'solid' };
+const KIND = { breast: 'feed', bottle: 'bottle', sleep: 'sleep', diaper: 'diaper', solid: 'solid', pump: 'pump', tummy: 'solid', spit: 'solid', awake: 'solid' };
 const DIAPER = { wet: 'רטוב', dirty: 'מלוכלך', both: 'שניהם' };
 
 // ---------- queries ----------
@@ -175,7 +175,7 @@ const isNightSleep = t => { const h = new Date(t).getHours(); return ageMonths(t
 
 // ---------- actions ----------
 // Feeding, tummy time or solids mean she is awake: a running sleep timer stops at that moment.
-const WAKE_KINDS = ['breast', 'bottle', 'tummy', 'solid'];
+const WAKE_KINDS = ['breast', 'bottle', 'tummy', 'solid', 'awake'];
 let wokeMsg = '';
 function wakeIfAsleep(at) {
   const a = S.active.sleep; if (!a || !(at > a.start)) return;
@@ -189,10 +189,11 @@ function add(e) {
 }
 // ---------- duplicate logs: same kind at the same time, often both parents logging ----------
 let dupMsg = '';
-const KIND_NAME = { breast: 'הנקה', bottle: 'בקבוק', diaper: 'חיתול', tummy: 'זמן בטן', pump: 'שאיבה', solid: 'אוכל', sleep: 'שינה', spit: 'פליטה' };
+const KIND_NAME = { breast: 'הנקה', bottle: 'בקבוק', diaper: 'חיתול', tummy: 'זמן בטן', pump: 'שאיבה', solid: 'אוכל', sleep: 'שינה', spit: 'פליטה', awake: 'זמן ערות' };
 function isDup(a, b) {
   if (a === b || a.kind !== b.kind || (a.id && a.id === b.id)) return false;
   if (a.kind === 'diaper' && a.type !== b.type) return false;
+  if (a.kind === 'awake' && a.play !== b.play) return false;
   if (a.kind === 'spit') return a.size === b.size && Math.abs(a.start - b.start) < 2 * MIN; // several in a row are real
   if (Math.abs(a.start - b.start) < 5 * MIN) return true;
   // two sleeps or two feeds that overlap in time are the same thing logged twice
@@ -564,6 +565,12 @@ document.addEventListener('visibilitychange', () => {
   if (localPrefs.lock && hiddenAt && Date.now() - hiddenAt > 60e3) { unlocked = false; lockCheck(); }
 });
 
+// Awake time: deep touch and face to face are kind 'awake'; tummy time stays its own kind, so its counts and trends hold.
+const PLAY = { touch: ['feed', 'מגע עמוק'], tummy: ['tummy', 'זמן בטן'], face: ['user', 'פנים מול פנים'] };
+function awakeLog(play) {
+  if (play === 'tummy') return tummyLog(whenAt());
+  add({ kind: 'awake', start: whenAt(), play }); closeSheet(); toast(`נרשם: ${PLAY[play][1]}`);
+}
 function tummyLog(at = Date.now()) {
   add({ kind: 'tummy', start: at }); closeSheet();
   toast(`נרשם זמן בטן · ${tummyToday() + 1} היום`);
@@ -1036,7 +1043,7 @@ function statusLine() {
 }
 function homeActions() {
   const main = S.feeding === 'bottle' ? ['bottle', 'sleep', 'diaper'] : S.feeding === 'breast' ? ['breast', 'sleep', 'diaper', 'bottle'] : ['breast', 'bottle', 'sleep', 'diaper'];
-  return [...main, 'tummy', 'pump', ...(ageMonths() >= 5 ? ['solid'] : []), 'manualBreast', 'weight'];
+  return [...main, 'tummy', 'pump', ...(ageMonths() >= 5 ? ['solid'] : []), 'awake', 'weight'];
 }
 const WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const isWeeklyDay = () => new Date().getDay() === Number(S.weeklyDay ?? 5);
@@ -1330,6 +1337,7 @@ function describe(e) {
   if (e.kind === 'solid') return `אוכל · ${e.food} (${e.amount})${e.reaction === 'allergy' ? ' · תגובה!' : ''}`;
   if (e.kind === 'pump') return `שאיבה · ${e.right + e.left} מ״ל`;
   if (e.kind === 'tummy') return 'זמן בטן';
+  if (e.kind === 'awake') return PLAY[e.play][1];
   if (e.kind === 'spit') return `פליטה ${SPIT[e.size][1]}`;
 }
 const QUICK = () => ({
@@ -1340,7 +1348,7 @@ const QUICK = () => ({
   tummy: ['solid', 'tummy', 'זמן בטן', "openSheet('tummy')"],
   pump: ['pump', 'pump', 'שאיבה', "openSheet('pump')"],
   solid: ['solid', 'solid', 'אוכל מוצק', "openSheet('solid')"],
-  manualBreast: ['feed', 'undo', 'הנקה בדיעבד', "openSheet('manualBreast')"],
+  awake: ['solid', 'sun', 'זמן ערות', "openSheet('awake')"],
   weight: ['feed', 'scale', 'שקילה', "openSheet('weight')"],
 });
 function quickActions(list, d = 0, big = false) {
@@ -1485,7 +1493,7 @@ function today() {
     </section></div>`;
 }
 // ---------- timeline rows ----------
-const KIND_FILTERS = [['all', 'הכול'], ['breast', 'הנקה'], ['bottle', 'בקבוק'], ['sleep', 'שינה'], ['diaper', 'חיתול'], ['solid', 'אוכל'], ['tummy', 'זמן בטן'], ['pump', 'שאיבה'], ['spit', 'פליטה']];
+const KIND_FILTERS = [['all', 'הכול'], ['breast', 'הנקה'], ['bottle', 'בקבוק'], ['sleep', 'שינה'], ['diaper', 'חיתול'], ['solid', 'אוכל'], ['tummy', 'זמן בטן'], ['awake', 'זמן ערות'], ['pump', 'שאיבה'], ['spit', 'פליטה']];
 function kindSelect() {
   return `<label class="filter">${ic('filter')}<select aria-label="סינון לפי סוג" onchange="kindFilter=this.value;render()">${KIND_FILTERS.map(([k, l]) => `<option value="${k}" ${kindFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
 }
@@ -1852,7 +1860,7 @@ const SHEETS = {
   quick() {
     const q = [['breast', 'feed', 'feed', 'הנקה', `הבא בתור: ${SIDE[nextSide()]}`], ['bottle', 'bottle', 'bottle', 'בקבוק', 'כמות וסוג חלב'],
       ['sleep', 'sleep', 'sleep', S.active.sleep ? 'התעוררה' : 'שינה', S.active.sleep ? 'עצירת טיימר השינה' : 'נרדמה עכשיו או לפני כמה דקות'],
-      ['diaper', 'diaper', 'diaper', 'חיתול', 'רטוב, מלוכלך או שניהם'], ['tummy', 'solid', 'tummy', 'זמן בטן', 'עכשיו או בשעה אחרת'], ['pump', 'pump', 'pump', 'שאיבה', 'כמות לכל צד'], ...(ageMonths() >= 5 ? [['solid', 'solid', 'solid', 'אוכל מוצק', 'מאכל, כמות ותגובה']] : [])];
+      ['diaper', 'diaper', 'diaper', 'חיתול', 'רטוב, מלוכלך או שניהם'], ['tummy', 'solid', 'tummy', 'זמן בטן', 'עכשיו או בשעה אחרת'], ['awake', 'solid', 'sun', 'זמן ערות', 'מגע עמוק, זמן בטן או פנים מול פנים'], ['pump', 'pump', 'pump', 'שאיבה', 'כמות לכל צד'], ...(ageMonths() >= 5 ? [['solid', 'solid', 'solid', 'אוכל מוצק', 'מאכל, כמות ותגובה']] : [])];
     return head('רישום מהיר', 'מה קרה עכשיו?') + `<div class="qlist">${q.map(([k, kind, icon, l, s]) => `<button data-k="${kind}" onclick="${k === 'sleep' && S.active.sleep ? 'sleepEnd()' : `openSheet('${k}')`}"><span class="licon">${ic(icon)}</span><div><strong>${l}</strong><small>${s}</small></div>${ic('next')}</button>`).join('')}</div>`;
   },
   breast() {
@@ -1922,6 +1930,10 @@ const SHEETS = {
     return head('מתי היא התעוררה?', `נרדמה ב-${hm(a.start)}`) +
       `${whenRow(opts.map(([m, l]) => [m, `לפני ${l}`]), 'wokeAt')}
       <button class="btn wide" onclick="wokeAt(whenAt())">${whenText('התעוררה', 'התעוררה עכשיו')}</button>`;
+  },
+  awake() {
+    return head('זמן ערות', 'מה עשיתם יחד?') + whenRow() +
+      `<div class="tiles">${Object.entries(PLAY).map(([k, [i, n]]) => `<button class="tile" data-k="solid" onclick="awakeLog('${k}')">${ic(i)}${n}</button>`).join('')}</div>`;
   },
   tummy() {
     return head('זמן בטן', `${tummyToday()} היום`) + `${whenRow()}<button class="btn wide" onclick="tummyLog(whenAt())">שמירה</button>`;
