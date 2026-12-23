@@ -295,6 +295,11 @@ details.week { margin-top: 12px; }
 .evidence .i { width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
 
 /* family plan */
+.rem { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 2px; border-top: 1px solid var(--line); font-family: 'Rubik'; font-size: 15px; font-weight: 300; text-align: start; }
+.rem small { font-size: 12px; color: var(--muted); }
+.rem .tick { margin-inline-start: auto; flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; border: 1.5px solid color-mix(in srgb, var(--ink) 35%, transparent); }
+.rem .tick .i { width: 17px; height: 17px; }
+.rem[aria-checked='true'] .tick { background: var(--primary); color: var(--primary-ink); border-color: transparent; }
 .checks { display: grid; gap: 6px; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; border-radius: 12px; background: color-mix(in srgb, var(--card) 70%, transparent); border: 1px solid var(--line); font-family: 'Rubik'; font-size: 15px; text-align: start; }
 .check[aria-pressed='true'] { color: var(--muted); text-decoration: line-through; }

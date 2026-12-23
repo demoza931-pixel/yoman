@@ -1163,7 +1163,7 @@ function fromStore() {
     parent: letterOf(myUid), theme: localPrefs.theme || 'auto',
     feeding: sh.feeding || 'breast', goal348: sh.goal348 || 'auto', nurser: sh.nurser || 'א', eveningAck: sh.eveningAck || '', weeklyDay: sh.weeklyDay ?? 5, visitNotes: sh.visitNotes || '',
     contacts: { ...(sh.contacts || {}) },
-    vitd: { ...(sh.vitd || {}) },
+    vitd: { ...(sh.vitd || {}) }, biogaia: { ...(sh.biogaia || {}) },
     weights: Object.entries(sh.weights || {}).filter(([, v]) => v && v.g).map(([id, v]) => ({ id, at: v.at, g: v.g, by: letterOf(v.by) })).sort((a, b) => a.at - b.at),
     handoffs: (d.handoffs || []).map(h => ({ at: h.at, done: [...(h.done || [])] })),
     events: (st.events || []).map(e => ({ ...e, start: e.start ?? e.time, by: letterOf(e.by) })),
@@ -1426,23 +1426,23 @@ function goalPanel(d) {
 function home() {
   let h = `<header class="vhead"><div><h1>מה עכשיו</h1><p class="status">${statusLine()}</p></div></header>`;
   h += timers();
-  h += `<div class="grid">${nowCard()}${vitdCard()}`;
+  h += `<div class="grid">${nowCard()}${remindCard()}`;
   h += quickActions(homeActions(), 2, true);
   return h + `</div>`;
 }
-// ---------- daily vitamin D reminder (one tap marks it given, for both parents) ----------
-const vitdKey = () => dayKey(startOfDay(Date.now()));
-function vitdCard() {
-  const v = S.vitd[vitdKey()];
-  if (v) return `<section class="panel calm" data-enter style="padding:8px 14px"><div style="display:flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap"><span style="display:inline-flex;width:16px;height:16px;flex:none">${ic('check')}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis">ויטמין D ניתן ב-${hm(v.at)} · הורה ${v.by}׳</span><button class="ghost" style="flex:none;width:auto;min-height:28px;padding:0 8px;font-size:12px" onclick="vitdSet(false)">ביטול</button></div></section>`;
-  return `<section class="panel tint nowcard" data-k="solid" data-enter><div class="row"><span class="licon">${ic('sun')}</span><div><strong>תזכורת: ויטמין D</strong><small>פעם ביום. לוחצים אחרי שנתתם.</small></div></div>
-    <button class="btn wide" onclick="vitdSet(true)">${ic('check')}בוצע</button></section>`;
+// ---------- daily reminders: one tap marks as given, for both parents; tapping again clears ----------
+const DAILY = [['vitd', 'ויטמין D'], ['biogaia', 'ביוגאיה']];
+const dailyKey = () => dayKey(startOfDay(Date.now()));
+function remindCard() {
+  return `<section class="panel" data-k="solid" data-enter><header class="phead"><div><h2>תזכורות</h2></div></header>
+    ${DAILY.map(([k, l]) => { const v = S[k][dailyKey()];
+      return `<button class="rem" role="checkbox" aria-checked="${!!v}" onclick="dailySet('${k}')"><span>${l}</span>${v ? `<small>${hm(v.at)} · הורה ${v.by}׳</small>` : ''}<i class="tick">${v ? ic('check') : ''}</i></button>`; }).join('')}</section>`;
 }
-function vitdSet(on) {
-  const k = vitdKey(), v = on ? { at: Date.now(), by: S.parent } : null;
-  if (v) S.vitd[k] = v; else delete S.vitd[k];
-  Store.updateFamily({ [`shared.vitd.${k}`]: v }); buzz(); render();
-  if (on) toast('נרשם: ויטמין D ניתן היום', false);
+function dailySet(k) {
+  const d = dailyKey(), v = S[k][d] ? null : { at: Date.now(), by: S.parent };
+  if (v) S[k][d] = v; else delete S[k][d];
+  Store.updateFamily({ [`shared.${k}.${d}`]: v }); buzz(); render();
+  if (v) toast(`נרשם: ${DAILY.find(x => x[0] === k)[1]} ניתן היום`, false);
 }
 function nightHome() {
   const b = last('breast');
