@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { beforeEach, test } from 'node:test'
 import worker, { Timer } from './src/index.js'
-import { parse, validSub, VAPID_PUBLIC } from './src/lib.js'
+import { parse, payload, validSub, VAPID_PUBLIC } from './src/lib.js'
 import { vapid } from './src/push.js'
 const ece = createRequire(import.meta.url)('http_ece')
 const M = 60_000, KEY = 'a'.repeat(64), ORIGIN = 'https://app.test'
@@ -53,6 +53,14 @@ test('test alert first, feed still scheduled', async () => {
   const subs = [phone('p1').sub]
   await post({ kind: 'feed', delay: 5 * M, feed: 1, subs }); await post({ kind: 'test', delay: 20_000, subs })
   await fireAlarm(); assert.equal(calls.length, 1); assert.ok(alarmAt > Date.now()); await fireAlarm(); assert.equal(calls.length, 2)
+})
+test('sleep reminder: own timer, once per feed, cancelled by sleep, no name sent', async () => {
+  const subs = [phone('p1').sub], nap = { kind: 'nap', delay: 5 * M, feed: 7, subs }
+  await post({ kind: 'feed', delay: 10 * M, feed: 7, subs }); await post(nap); await fireAlarm()
+  assert.equal(calls.length, 1); assert.ok(data.has('feed')); assert.match(payload('nap').body, /^\{name\} נרדמה/)
+  await post(nap); assert.ok(!data.has('nap')); await post({ kind: 'feed', delay: null })
+  await post({ ...nap, feed: 8 }); await post({ kind: 'nap', delay: null }); assert.equal(alarmAt, null)
+  assert.equal((await post({ ...nap, feed: undefined })).status, 400)
 })
 test('dead address is reported once', async () => {
   status = () => 410; await post({ kind: 'test', delay: 0, subs: [phone('p1').sub] }); await fireAlarm(); assert.equal(calls.length, 1)

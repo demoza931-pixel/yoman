@@ -254,7 +254,7 @@ async function pushSync() {
   if (!cur || cur.endpoint !== j.endpoint || cur.uid !== myUid) Store.updateFamily({ [`shared.push.${id}`]: { uid: myUid, endpoint: j.endpoint, keys: j.keys, at: Date.now() } });
   localPrefs.push = id; delete localPrefs.pushOff; save();
   for (let i = 0; i < 30 && !pushSubs().some(x => x.id === id); i++) await new Promise(ok => setTimeout(ok, 100)); // until the local copy has it
-  if (S.active.breast) feedSync(); // turned on in the middle of a feed
+  if (S.active.breast || napBase()) feedSync(); // turned on during a feed or right after it
 }
 async function pushEnable() {
   if (!pushOK()) return toast(isIOS() ? 'באייפון צריך קודם להוסיף את היומן למסך הבית' : 'הדפדפן הזה לא תומך בהתראות', false);
@@ -266,7 +266,7 @@ async function pushEnable() {
 }
 async function pushForget() {
   const id = localPrefs.push; if (!id) return;
-  Store.updateFamily({ [`shared.push.${id}`]: null }); delete localPrefs.push; save(); if (S?.active.breast) feedSync();
+  Store.updateFamily({ [`shared.push.${id}`]: null }); delete localPrefs.push; save(); if (S) feedSync();
   try { await (await (await pushReg()).pushManager.getSubscription())?.unsubscribe(); } catch {}
 }
 async function pushDisable() { localPrefs.pushOff = true; await pushForget(); save(); render(); toast('ההתראות כובו בטלפון הזה', false); }
@@ -297,16 +297,46 @@ function feedJob() {
   const left = FEED_ALERT - feedMs(a); if (left < -MIN) return { kind: 'feed', delay: null };
   return { kind: 'feed', delay: Math.max(0, left), feed: a.segments[0].start, side: l.side, subs };
 }
-// One request at a time, always with the latest state; when it fails, retry on reconnect or return to the app.
-let feedDirty = false, feedBusy = false;
-async function feedSync() {
-  if (!PUSH_URL || !S) return; feedDirty = true; if (feedBusy) return; feedBusy = true;
-  try { while (feedDirty) { feedDirty = false; await pushPost(feedJob()); } } catch (e) { feedDirty = true; console.warn(e); } finally { feedBusy = false; }
+// 5 minutes after a feed ends: did she fall asleep? Only while no sleep was logged since.
+const NAP_ALERT = 5 * MIN;
+let napHint = null; // { end, at } or { sleep, at }: a tap from the last seconds that the local copy may not show yet
+function napBase(now = Date.now()) {
+  if (!S || Store.getState().activeBreast || S.active.sleep) return 0;
+  const hint = napHint && now - napHint.at < 10e3 ? napHint : {}, b = last('breast');
+  // The moment "finish" was tapped; for a feed typed in long after, its own end time.
+  const base = b ? (b.createdAt >= b.end && b.createdAt - b.end < 30 * MIN ? b.createdAt : b.end) : 0;
+  if (hint.sleep) return 0;
+  if (hint.end > base) return hint.end;
+  return b && !evs('sleep').some(e => e.end > b.end) ? base : 0;
 }
-const feedRetry = () => { if (feedDirty) feedSync(); };
+function napJob() {
+  const base = napBase(), left = base + NAP_ALERT - Date.now(), subs = pushSubs();
+  return !base || left < 0 || !subs.length ? { kind: 'nap', delay: null } : { kind: 'nap', delay: Math.min(left, NAP_ALERT), feed: base, subs };
+}
+// One request at a time per alert, always with the latest state; when it fails, retry on reconnect or return to the app.
+const pushJobs = { feed: { make: feedJob }, nap: { make: napJob } };
+async function jobSync(k) {
+  const j = pushJobs[k]; if (!PUSH_URL || !S) return; j.dirty = true; if (j.busy) return; j.busy = true;
+  try { while (j.dirty) { j.dirty = false; await pushPost(j.make()); } } catch (e) { j.dirty = true; console.warn(e); } finally { j.busy = false; }
+}
+const feedSync = () => Promise.all([jobSync('feed'), jobSync('nap')]);
+const feedRetry = () => Object.keys(pushJobs).forEach(k => { if (pushJobs[k].dirty) jobSync(k); });
 addEventListener('online', feedRetry); document.addEventListener('visibilitychange', () => { if (!document.hidden) feedRetry(); });
 setInterval(feedRetry, 20e3);
-async function leave() { await pushForget(); Store.signOut(); }
+// After any change in the diary (sleep logged on either phone, a feed deleted): update the server only if the reminder changed.
+let napSent = 0;
+function napTouch() {
+  const b = napBase(), v = b && Date.now() - b < NAP_ALERT ? b : 0;
+  if (v !== napSent) { napSent = v; jobSync('nap'); }
+}
+const babyName = () => S?.baby?.name || 'היא';
+// For the notification text: the service worker reads the name from here, so it never leaves the phone.
+let nameKept = '';
+function keepName() {
+  const n = S?.baby?.name || ''; if (Store.isMock || n === nameKept || !window.caches) return; nameKept = n;
+  caches.open('yoman-local').then(c => c.put('local/name', new Response(n))).catch(() => {});
+}
+async function leave() { nameKept = ''; try { await caches.delete('yoman-local'); } catch {} await pushForget(); Store.signOut(); }
 function pushPanel() {
   if (!PUSH_URL) return '';
   const blocked = pushOK() && Notification.permission === 'denied', on = pushOn(), needHome = isIOS() && !isInstalled();
@@ -315,7 +345,7 @@ function pushPanel() {
     : on ? `<button class="btn wide" onclick="pushTest()">שליחת התראת בדיקה</button><button class="ghost" onclick="pushDisable()">כיבוי ההתראות בטלפון הזה</button>`
     : `<button class="btn wide" onclick="pushEnable()">הפעלת התראות</button>`;
   return `<section class="panel" data-enter style="--d:2"><header class="phead"><div><h2>התראות לטלפון</h2><p>${on ? 'פעילות בטלפון הזה' : 'כבויות · לכל טלפון בנפרד'}</p></div></header>
-      ${on ? '<p class="hint" style="margin-top:0">כשהנקה עוברת 15 דקות תגיע התראה, גם כשהאפליקציה סגורה.</p>' : ''}${body}</section>`;
+      ${on ? '<p class="hint" style="margin-top:0">שתי התראות, גם כשהאפליקציה סגורה: כשהנקה עוברת 15 דקות, ו-5 דקות אחרי סיום הנקה אם לא סומנה שינה.</p>' : ''}${body}</section>`;
 }
 // 15-minute breastfeed alert: vibrate, short chime, toast, and a system notification when allowed.
 const FEED_ALERT = 15 * MIN;
@@ -336,19 +366,29 @@ function feedAlertCheck() {
   feedAlerted = key; localStorage.setItem('feedAlerted', key);
   const last = a.segments[a.segments.length - 1], side = last.end == null ? `, ${SIDE[last.side]}` : '';
   const msg = `ההנקה עברה 15 דקות${side}`;
+  alertNow(msg, 'feed15');
+}
+function alertNow(msg, tag) {
   try { navigator.vibrate?.([300, 150, 300, 150, 300]); } catch {}
   chime(); toast(msg, false);
-  try { if (!pushOn() && !localPrefs.pushOff && window.Notification && Notification.permission === 'granted') navigator.serviceWorker?.getRegistration().then(r => r?.showNotification('יומן תינוק', { body: msg, tag: 'feed15', renotify: true, vibrate: [300, 150, 300] })); } catch {}
+  try { if (!pushOn() && !localPrefs.pushOff && window.Notification && Notification.permission === 'granted') navigator.serviceWorker?.getRegistration().then(r => r?.showNotification('יומן תינוק', { body: msg, tag, renotify: true, vibrate: [300, 150, 300] })); } catch {}
+}
+let napAlerted = +localStorage.getItem('napAlerted') || 0;
+function napAlertCheck() {
+  const base = napBase(), late = Date.now() - base - NAP_ALERT; if (!base || late < 0 || napAlerted === base) return;
+  napAlerted = base; localStorage.setItem('napAlerted', base);
+  if (!sheetKind) render(); // shows the home card
+  if (late < MIN) alertNow(`${babyName()} נרדמה? עוד לא סומנה שינה`, 'nap5');
 }
 function breastTap(side) { feedAlertPrep(); if (!S.active.breast) wakeIfAsleep(Date.now()); Store.tapSide(side); feedSync(); buzz(); openSheet('breast'); if (wokeMsg) toast('', false); }
 function breastFinish(at) {
   const a = S.active.breast; if (!a) return; const now = at || Date.now();
   const total = a.segments.reduce((x, s) => x + Math.max(0, Math.min(s.end || now, now) - s.start), 0);
-  lastAddedId = Store.finishBreast(now) || null; feedSync();
+  napHint = { end: now, at: Date.now() }; lastAddedId = Store.finishBreast(now) || null; feedSync();
   Store.updateFamily({ handoffs: [...(S.handoffs || []).slice(-60), { at: now, done: [] }] });
   closeSheet(); toast(`נשמרה הנקה · ${dur(total)}`);
 }
-function sleepStart(minsAgo = 0) { Store.updateFamily({ activeSleep: { start: Date.now() - minsAgo * MIN, by: myUid } }); buzz(); closeSheet(); toast('לילה טוב · טיימר שינה רץ', false); }
+function sleepStart(minsAgo = 0) { napHint = { sleep: true, at: Date.now() }; Store.updateFamily({ activeSleep: { start: Date.now() - minsAgo * MIN, by: myUid } }); jobSync('nap'); buzz(); closeSheet(); toast('לילה טוב · טיימר שינה רץ', false); }
 // She fell asleep at the breast: save the feed now and start the sleep timer.
 function sleepFromFeed(minsAgo = 0) {
   if (!S.active.breast) return sleepStart(minsAgo);
@@ -569,6 +609,10 @@ function guardCards(timersOnly = false) {
         text: 'נשכח לסיים? אפשר לסיים בשעה שבה כנראה הסתיימה.', act: [`לסיים ב-${hm(t)}`, `breastFinish(${t})`],
         why: why([whyData(`התחילה ב-${hm(b.segments[0].start)}, הצד האחרון: ${SIDE[cur.side]}.`), whyText(paused ? 'השעה המוצעת היא תחילת ההשהיה.' : 'השעה המוצעת היא 20 דקות אחרי תחילת הצד האחרון.')]) }); }
   }
+  if (!s && !b) { const nb = napBase(now);
+    if (nb && now - nb >= NAP_ALERT && now - nb < HOUR) out.push({ key: 'g:nap' + nb, snooze: 2 * HOUR, no: 'עדיין ערה', k: 'sleep', icon: 'sleep', title: `${babyName()} נרדמה אחרי ההנקה?`,
+      text: 'עוד לא סומנה שינה. אם נרדמה, בוחרים לפני כמה זמן.', act: ['נרדמה', "openSheet('sleep')"],
+      why: why([whyData(`ההנקה הסתיימה ב-${hm(nb)}, ומאז לא נרשמה שינה.`), whyText('שינה שלא נרשמה משבשת את סך השינה ואת חיזוי התנומה.')]) }); }
   if (!timersOnly) { const dp = dupPairs();
     if (dp.length) out.push({ key: 'g:dup' + dp.map(([, d]) => d.id).join(''), snooze: 6 * HOUR, k: 'feed', icon: 'list', title: dp.length === 1 ? 'נראה שיש רישום כפול' : `נראה שיש ${dp.length} רישומים כפולים`,
       text: 'שני רישומים מאותו סוג באותה שעה. בודקים ומוחקים את הכפול.', act: ['לבדיקה', "openSheet('dups')"],
@@ -1207,7 +1251,7 @@ function onStore() {
   if (st.phase !== 'ready') { wasReady = false; S = null; closeSheet(); return gate(st.phase); }
   fromStore();
   if (['breast', 'sleep', 'event', 'dups', 'weight'].includes(sheetKind)) refreshSheet();
-  const first = !wasReady; render(first); wasReady = true; lockCheck();
+  const first = !wasReady; render(first); wasReady = true; lockCheck(); keepName(); napTouch();
   if (first && !Store.isMock && !localPrefs.pushOff && pushOK() && Notification.permission === 'granted') pushSync().catch(console.error);
 }
 function boot() {
@@ -1875,7 +1919,7 @@ const SHEETS = {
 function tick() {
   document.querySelectorAll('[data-from]').forEach(el => { el.textContent = clock((+el.dataset.base || 0) + Date.now() - +el.dataset.from); });
   document.querySelectorAll('[data-transfer]').forEach(el => { el.textContent = transferText(+el.dataset.transfer); });
-  feedAlertCheck();
+  feedAlertCheck(); napAlertCheck();
 }
 setInterval(tick, 1000);
 setInterval(() => { if (!sheetKind) render(); }, 60e3);

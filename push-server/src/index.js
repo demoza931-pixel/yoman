@@ -1,7 +1,11 @@
-// Sends the "feed passed 15 minutes" alert to the parents' phones, also when the app is closed.
+// Sends two alerts, "feed passed 15 minutes" and "did she fall asleep?" 5 minutes after a feed,
+// to the parents' phones, also when the app is closed.
 // It knows only push addresses, a time and a side. The diary itself never passes through here.
 import { parse, payload, VAPID_PUBLIC } from './lib.js'
 import { sendPush } from './push.js'
+
+const KINDS = ['test', 'feed', 'nap']
+const sentKey = (kind) => (kind === 'feed' ? 'sent' : 'sent:' + kind)
 
 export default {
   async fetch(req, env) {
@@ -21,7 +25,7 @@ export class Timer {
 
   async fetch(req) {
     const job = await req.json()
-    if (job.delay === null || (job.kind === 'feed' && (await this.store.get('sent')) === job.feed)) await this.store.delete(job.kind)
+    if (job.delay === null || (job.kind !== 'test' && (await this.store.get(sentKey(job.kind))) === job.feed)) await this.store.delete(job.kind)
     else await this.store.put(job.kind, { at: Date.now() + job.delay, feed: job.feed, side: job.side, subs: job.subs })
     await this.arm()
     const gone = (await this.store.get('gone')) ?? [] // addresses the push service rejected; the app removes them
@@ -30,18 +34,18 @@ export class Timer {
   }
 
   async arm() {
-    const times = (await Promise.all(['feed', 'test'].map((k) => this.store.get(k)))).filter(Boolean).map((j) => j.at)
+    const times = (await Promise.all(KINDS.map((k) => this.store.get(k)))).filter(Boolean).map((j) => j.at)
     if (times.length) await this.store.setAlarm(Math.min(...times))
     else await this.store.deleteAlarm()
   }
 
   async alarm() {
-    for (const kind of ['test', 'feed']) {
+    for (const kind of KINDS) {
       const job = await this.store.get(kind)
       if (!job || job.at > Date.now()) continue
       // Clear first: a crash may lose an alert but never repeats it.
       await this.store.delete(kind)
-      if (kind === 'feed') await this.store.put('sent', job.feed)
+      if (kind !== 'test') await this.store.put(sentKey(kind), job.feed)
       const gone = []
       await Promise.all(job.subs.map(async (s) => {
         for (let i = 0; i < 2; i++) {
